@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "SHIVA Media — experiment local",
+  "version": "0.1.0",
+  "description": "Testează legături media declarate pe o pagină locală controlată.",
+  "permissions": ["activeTab", "scripting"],
+  "action": {
+    "default_title": "SHIVA Media",
+    "default_popup": "popup.html"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "shiva-media-probe@shiva.invalid",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    },
+    "gecko_android": {
+      "strict_min_version": "142.0"
+    }
+  }
+}

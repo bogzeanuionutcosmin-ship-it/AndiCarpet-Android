@@ -1,0 +1,36 @@
+name: Firefox addon feasibility (internal)
+on:
+  push:
+    branches: [main]
+    paths: ['experiments/firefox-addon/**', '.github/workflows/firefox-addon-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Validate manifest and Firefox Android API compatibility
+        run: |
+          npm exec --yes --package=web-ext@10.9.0 -- web-ext lint --source-dir experiments/firefox-addon/extension --warnings-as-errors
+          node --check experiments/firefox-addon/extension/probe.js
+          node --check experiments/firefox-addon/extension/popup.js
+      - name: Generate local synthetic video fixtures and test HTTP policy
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+          bash experiments/firefox-addon/generate-fixture.sh
+          node --test experiments/firefox-addon/test-fixture.cjs
+      - name: Install desktop Firefox test runtime
+        run: |
+          npm install --prefix "$RUNNER_TEMP/shiva-probe" --no-save playwright@1.62.1
+          "$RUNNER_TEMP/shiva-probe/node_modules/.bin/playwright" install --with-deps firefox
+      - name: Exercise browser-native first-party download and declared resolution
+        env:
+          NODE_PATH: ${{ runner.temp }}/shiva-probe/node_modules
+          SHIVA_BROWSER_ENGINE: firefox
+        run: node experiments/firefox-addon/browser-test.cjs
