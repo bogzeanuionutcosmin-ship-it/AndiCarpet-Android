@@ -1,4 +1,4 @@
-# Auth-only non-debug browser preview — not SHIVA production
+# Non-debug browser integration — internal emulator only, not SHIVA production
 
 The independent Fenix source lab built successfully and passed its first-party
 session, tab/restart persistence and native 2160p attachment checks on Android.
@@ -28,25 +28,24 @@ bypassed. It makes no claim to be an official Mozilla product.
    native download. No real accounts or user credentials are used by automation.
    A failed emulator job can be retried while the artifact is available without
    rebuilding the browser.
-2. Only if step 1 passes, compile the ARM64 release variant using the same
-   upstream revision and patch. Verify the signed APK and native ABI. There is
-   no ARM64 emulator run; a physical ARM64 device must validate it.
-3. Retain the ARM64 APK with digest and source notice as a short-lived GitHub
-   Actions test artifact, **not a public GitHub Release or production update**.
-   Access is subject to the repository's Actions artifact permissions. Its
-   ephemeral key is NOT the SHIVA production key; later preview builds may need
-   clean installation. Never disable Play Protect or bypass installer warnings.
-4. On explicit user approval, the owner may try Google sign-in in this separate
-   preview using a non-sensitive test account/site. Enter credentials only in the
-   browser's genuine Google page, never in chat. Check that the actual site
-   shows the account, survives a second tab and app restart. Do not equate the
-   synthetic test with real OAuth. If Google refuses the preview, do not bypass
-   that refusal.
+2. The earlier workflow `47682539756` passed all three jobs, including the
+   synthetic provider popup return, and compiled an ARM64 preview. The owner
+   declined installing separate test applications. Subsequent workflows therefore
+   compile only the internal x86_64 emulator artifact, never a phone preview or
+   GitHub Release. The artifact's temporary signing identity is not the SHIVA
+   production key. Real Google OAuth remains unverified.
+3. The next integration gate seeds only synthetic tab/bookmark metadata via an
+   emulator-only instrumentation APK signed with the same temporary key. It
+   exercises the native Fenix Settings import UI and verifies that the original
+   metadata remains intact. No instrumentation is bundled in the browser APK.
 
-This does not migrate SHIVA's downloader, gallery, player detection, translation,
-ad blocking configuration or tab state. Original release package `org.shiva.video`
-remains untouched. Complete production feature parity, branding/license review,
-security review and real Google OAuth validation must precede stable publication.
+The new source adapter imports eligible normal-tab and bookmark metadata only
+after explicit confirmation; it does not migrate authenticated sessions, the
+downloader, gallery, player detection, translation or all site preferences.
+Original release package `org.shiva.video` remains untouched. Complete feature
+parity, app-lock enforcement, same-package signing and version-code validation,
+branding/license review, security review and real Google OAuth validation
+must precede stable publication.
 Original upstream source is linked in the artifact's source notice, and patch
 source and build instructions are in this repository. A test preview is not an
 assertion of readiness for normal browsing or general real-account use.

@@ -2,7 +2,7 @@ name: SHIVA isolated non-debug authentication preview
 on:
   push:
     branches: [main]
-    paths: ['experiments/fenix-preview/**', '.github/workflows/fenix-preview.yml']
+    paths: ['experiments/fenix-preview/**', 'experiments/fenix-integration/**', '.github/workflows/fenix-preview.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +20,8 @@ jobs:
           python3 experiments/fenix-runtime/test-android-test.py
           node --test experiments/fenix-runtime/test-fixture.cjs experiments/fenix-runtime/test-demo-sso.cjs
           bash -n experiments/fenix-preview/build.sh
+          bash experiments/fenix-integration/test-integration.sh
+          bash -n experiments/fenix-integration/build-fixture.sh
       - name: Reserve space on disposable hosted runner
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell /usr/local/lib/android/sdk/ndk
@@ -35,6 +37,7 @@ jobs:
           name: SHIVA-Preview-x86_64-emulator-only
           path: |
             ${{ runner.temp }}/shiva-preview-output/SHIVA-Browser-Preview-x86_64.apk
+            ${{ runner.temp }}/shiva-preview-output/SHIVA-Migration-Emulator-Fixture.apk
             ${{ runner.temp }}/shiva-preview-output/SHA256SUMS
             ${{ runner.temp }}/shiva-preview-output/signature.txt
             ${{ runner.temp }}/shiva-preview-output/SOURCE-NOTICE.txt
@@ -76,33 +79,5 @@ jobs:
         run: |
           export SHIVA_FENIX_PROBE_PACKAGE=org.shiva.video.browserpreview
           export SHIVA_FENIX_PROBE_APK="$RUNNER_TEMP/shiva-preview-output/SHIVA-Browser-Preview-x86_64.apk"
+          export SHIVA_FENIX_MIGRATION_TEST_APK="$RUNNER_TEMP/shiva-preview-output/SHIVA-Migration-Emulator-Fixture.apk"
           bash experiments/fenix-runtime/run-android.sh
-  phone-preview:
-    needs: emulator
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Reserve space on disposable hosted runner
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell /usr/local/lib/android/sdk/ndk
-          df -h "$RUNNER_TEMP"
-      - name: Build and verify signed ARM64 phone preview
-        timeout-minutes: 75
-        run: bash experiments/fenix-preview/build.sh arm64-v8a
-      # This is an expiring test artifact, not a GitHub Release or the production APK.
-      # No artifact is generated for the phone if the non-debug runtime test fails.
-      - name: Retain preview for owner-led real-site validation only
-        uses: actions/upload-artifact@v4
-        with:
-          name: SHIVA-Browser-Preview-ARM64-authentication-test-only
-          path: |
-            ${{ runner.temp }}/shiva-preview-output/SHIVA-Browser-Preview-arm64-v8a.apk
-            ${{ runner.temp }}/shiva-preview-output/SHA256SUMS
-            ${{ runner.temp }}/shiva-preview-output/signature.txt
-            ${{ runner.temp }}/shiva-preview-output/SOURCE-NOTICE.txt
-          if-no-files-found: error
-          retention-days: 3
-          compression-level: 0

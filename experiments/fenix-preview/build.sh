@@ -17,6 +17,7 @@ git clone --depth 30 --filter=blob:none --single-branch --branch "$tag" https://
 test "$(git -C "$source_dir" rev-parse HEAD)" = "$revision"
 cd "$source_dir"
 python3 "$repo/experiments/fenix-preview/patch-preview.py" "$source_dir" "$repo/app/src/main/res/drawable/shiva_mark.xml"
+python3 "$repo/experiments/fenix-integration/patch-integration.py" "$source_dir"
 git diff --check
 ./mach --no-interactive bootstrap --application-choice=mobile_android_artifact_mode --no-agentic-tools
 # Mozilla's artifact-mode target switches the native engine ABI.
@@ -57,7 +58,12 @@ grep -F 'CN=SHIVA Browser Preview' "$work/signature.txt"
 "$tools_dir/aapt" dump badging "$apk" > "$work/badging.txt"
 "$tools_dir/aapt" dump xmltree "$apk" AndroidManifest.xml > "$work/manifest.txt"
 python3 "$repo/experiments/fenix-preview/verify-apk.py" "$apk" "$work/badging.txt" "$work/manifest.txt" "$abi"
-(cd "$work" && sha256sum "$(basename "$apk")" > SHA256SUMS)
+if [[ "$abi" == x86_64 ]]; then
+  bash "$repo/experiments/fenix-integration/build-fixture.sh" "$tools_dir" "$secret_dir" "$work"
+  (cd "$work" && sha256sum "$(basename "$apk")" SHIVA-Migration-Emulator-Fixture.apk > SHA256SUMS)
+else
+  (cd "$work" && sha256sum "$(basename "$apk")" > SHA256SUMS)
+fi
 cat > "$work/SOURCE-NOTICE.txt" <<NOTICE
 SHIVA Browser Preview — authentication validation only; not a production release.
 Upstream Mozilla Fenix/Firefox source (MPL-2.0 and upstream component licenses):
@@ -67,6 +73,8 @@ SHIVA source modifications and reproducible build instructions:
 https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/tree/${GITHUB_SHA:-$(git -C "$repo" rev-parse HEAD)}/experiments/fenix-preview
 The preview is independently named and is not an official Mozilla product.
 Standard upstream browser service and license notices remain in the source/application.
-No SHIVA production browsing data, media selector, gallery, or download manager migration is included.
+Only explicit regular-tab/bookmark metadata import and stable-update integration are included.
+No production browsing data, cookie transfer, media selector, gallery, or download manager migration is included.
+The source for the native SHIVA integration is at experiments/fenix-integration in the same commit.
 NOTICE
 cat "$work/SHA256SUMS"

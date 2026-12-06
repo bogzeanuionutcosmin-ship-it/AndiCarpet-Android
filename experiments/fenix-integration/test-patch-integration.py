@@ -1,0 +1,39 @@
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location('patch_integration', Path(__file__).with_name('patch-integration.py'))
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class IntegrationPatch(unittest.TestCase):
+    def test_exact_context_and_reused_source(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            source = root / 'mobile/android/fenix/app/src/main/java'
+            settings = source / 'org/mozilla/fenix/settings/SettingsFragment.kt'
+            settings.parent.mkdir(parents=True)
+            settings.write_text('fun onCreatePreferences() {\n'+module.ANCHOR+'}\n')
+            module.patch(root)
+            self.assertEqual(settings.read_text().count(module.INSERT), 1)
+            for name in module.ORIGINAL:
+                self.assertEqual((module.SHIVA / name).read_bytes(), (source / 'org/shiva/video' / name).read_bytes())
+            with self.assertRaises(ValueError):
+                module.patch(root)
+
+    def test_context_mismatch_fails_before_copy(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            source = root / 'mobile/android/fenix/app/src/main/java'
+            settings = source / 'org/mozilla/fenix/settings/SettingsFragment.kt'
+            settings.parent.mkdir(parents=True)
+            settings.write_text('changed upstream')
+            with self.assertRaises(ValueError):
+                module.patch(root)
+            self.assertFalse((source / 'org/shiva/video').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

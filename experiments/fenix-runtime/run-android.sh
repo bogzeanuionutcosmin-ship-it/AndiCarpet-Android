@@ -59,6 +59,16 @@ grep -m1 "package: name='$package'" "$work/badging.txt"
 timeout --kill-after=5s 180s adb install "$work/firefox.apk"
 # Empty fixture-only emulator profile. No actual user accounts or cookies.
 adb shell pm clear "$package" | grep -Fx Success
+fixture_instrument() {
+  local phase="$1"
+  timeout --kill-after=5s 120s adb shell am instrument -w -e phase "$phase" org.shiva.video.migrationfixture/org.shiva.video.migrationfixture.FixtureInstrumentation | tee "$work/migration-$phase.log"
+  grep -F "PASS: SHIVA migration fixture $phase" "$work/migration-$phase.log"
+}
+if [[ -n "${SHIVA_FENIX_MIGRATION_TEST_APK:-}" ]]; then
+  test "$package" = org.shiva.video.browserpreview
+  timeout --kill-after=5s 120s adb install "$SHIVA_FENIX_MIGRATION_TEST_APK"
+  fixture_instrument seed
+fi
 bash experiments/firefox-addon/generate-fixture.sh "$work/media"
 : > "$work/events.jsonl"
 node experiments/fenix-runtime/fixture.cjs "$work/media" "$work/events.jsonl" > "$work/fixture.log" 2>&1 &
@@ -70,3 +80,7 @@ done
 grep -Fq 'Fenix fixture ready' "$work/fixture.log"
 adb reverse tcp:18080 tcp:18080
 SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-runtime/android-test.py "$work/events.jsonl" "$work/media/video-2160.mp4" "$work"
+if [[ -n "${SHIVA_FENIX_MIGRATION_TEST_APK:-}" ]]; then
+  SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-integration/migration-ui-test.py
+  fixture_instrument verify
+fi
