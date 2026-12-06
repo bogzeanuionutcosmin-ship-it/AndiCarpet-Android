@@ -54,3 +54,6 @@ run_test() {
 run_test testTabLifecycleAndCookiePersistence
 timeout --kill-after=5s 30s adb -s emulator-5554 shell am force-stop org.shiva.video.debug
 run_test testRestoredAfterProcessRestart
+timeout --kill-after=5s 30s adb -s emulator-5554 shell am force-stop org.shiva.video.debug
+timeout --kill-after=5s 30s adb -s emulator-5554 shell pm clear org.shiva.video.debug
+run_test testRotationKeepsVideoAndPage

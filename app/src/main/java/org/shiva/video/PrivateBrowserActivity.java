@@ -2,6 +2,7 @@ package org.shiva.video;
 
 import android.app.*;
 import android.content.*;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
@@ -23,6 +24,11 @@ public final class PrivateBrowserActivity extends Activity {
     private PageTranslation translation;
     private BrowserViewport.Host host;
     private BrowserViewport.Controls expandedBar;
+    private LandscapeVideo landscapeVideo;
+    private FrameLayout activityRoot;
+    private View customVideo;
+    private WebChromeClient.CustomViewCallback customVideoCallback;
+    private int screenOrientation;
     private LinearLayout headerRow,toolbar;
     private boolean expanded;
     private final Handler handler=new Handler(Looper.getMainLooper());
@@ -61,20 +67,26 @@ public final class PrivateBrowserActivity extends Activity {
         autoTranslate=getIntent().getBooleanExtra(PageTranslation.PREFERENCE,true);
         Button translate=new Button(this);translate.setText(autoTranslate?"EN":"Original");translate.setTextSize(10);translate.setAllCaps(false);translate.setMinWidth(0);translate.setMinimumWidth(0);translate.setPadding(UiIcons.dp(this,6),0,UiIcons.dp(this,6),0);headerRow.addView(translate,new LinearLayout.LayoutParams(UiIcons.dp(this,64),-1));
         ImageButton expand=UiIcons.button(this,R.drawable.ic_fullscreen,"Extinde pagina și ajustează dimensiunea",0xff1a2636);headerRow.addView(expand,new LinearLayout.LayoutParams(UiIcons.dp(this,44),-1));expand.setOnClickListener(v->expandPage(true));
-        host=new BrowserViewport.Host(this);expandedBar=new BrowserViewport.Controls(this,host,()->expandPage(false));expandedBar.setVisibility(View.GONE);
+        host=new BrowserViewport.Host(this);landscapeVideo=new LandscapeVideo(this,host,this::renderFullscreen);screenOrientation=getResources().getConfiguration().orientation;expandedBar=new BrowserViewport.Controls(this,host,()->expandPage(false));expandedBar.setVisibility(View.GONE);
         layout.addView(expandedBar,new LinearLayout.LayoutParams(-1,UiIcons.dp(this,44)));
         layout.addView(host,new LinearLayout.LayoutParams(-1,0,1));web=new WebView(this);host.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));
-        BrowserViewport.configure(web);setContentView(layout);layout.requestApplyInsets();
+        BrowserViewport.configure(web);activityRoot=new FrameLayout(this);activityRoot.addView(layout,new FrameLayout.LayoutParams(-1,-1));setContentView(activityRoot);layout.requestApplyInsets();
         translation=new PageTranslation(this,web,()->active&&!leaving&&ready&&web!=null&&BrowserSession.safeUrl(lastUrl)&&!BrowserAuthentication.sensitive(lastUrl));
         if(autoTranslate)initializeTranslation();
         translate.setOnClickListener(v->{autoTranslate=!autoTranslate;translate.setText(autoTranslate?"EN":"Original");translation.globalChanged(autoTranslate);if(autoTranslate){initializeTranslation();if(mlkitReady)translation.tick(true);}});
         WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setMediaPlaybackRequiresUserGesture(true);s.setCacheMode(WebSettings.LOAD_NO_CACHE);s.setSupportMultipleWindows(false);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSaveFormData(false);
         CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient(){
+            @Override public void onShowCustomView(View content,CustomViewCallback callback){
+                if(!active||leaving||customVideo!=null){callback.onCustomViewHidden();return;}
+                landscapeVideo.exit();customVideo=content;customVideoCallback=callback;activityRoot.addView(content,new FrameLayout.LayoutParams(-1,-1));renderFullscreen();
+            }
+            @Override public void onHideCustomView(){hideCustomVideo();}
+        });
         web.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){if(r.isForMainFrame()&&BrowserAuthentication.externalRequired(r.getUrl().toString())){Toast.makeText(PrivateBrowserActivity.this,"Google necesită un browser extern. Deschide site-ul manual într-o fereastră privată a browserului Android.",Toast.LENGTH_LONG).show();return true;}return !BrowserSession.safeUrl(r.getUrl().toString())||AdBlockRules.blocks(r.getUrl().getHost(),true,r.isForMainFrame())||(r.isForMainFrame()&&!r.hasGesture()&&!r.isRedirect()&&!NavigationGuard.sameSite(w.getUrl(),r.getUrl().toString()));}
             @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){return AdBlockRules.blocks(r.getUrl().getHost(),true,r.isForMainFrame())?new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0])):null;}
-            @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap icon){if(w!=web||translation==null)return;ready=false;lastUrl=url;translation.navigation();if(BrowserAuthentication.externalRequired(url)){w.stopLoading();Toast.makeText(PrivateBrowserActivity.this,"Conectarea Google nu este disponibilă în WebView privat.",Toast.LENGTH_LONG).show();}}
+            @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap icon){if(w!=web||translation==null)return;landscapeVideo.exit();hideCustomVideo();ready=false;lastUrl=url;translation.navigation();if(BrowserAuthentication.externalRequired(url)){w.stopLoading();Toast.makeText(PrivateBrowserActivity.this,"Conectarea Google nu este disponibilă în WebView privat.",Toast.LENGTH_LONG).show();}}
             @Override public void onPageFinished(WebView w,String url){if(BrowserSession.safeUrl(url)&&w==web&&translation!=null){
                 address.setText(url);lastUrl=url;ready=true;if(mlkitReady)translation.tick(autoTranslate);
             }}
@@ -84,20 +96,30 @@ public final class PrivateBrowserActivity extends Activity {
     }
     private void navigate(){String u=UrlInput.resolveAddress(address.getText().toString());if(BrowserAuthentication.externalRequired(u)){Toast.makeText(this,"Deschide conectarea Google manual într-un browser privat extern.",Toast.LENGTH_LONG).show();return;}if(BrowserSession.safeUrl(u)){web.loadUrl(u);address.clearFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);}}
     private void expandPage(boolean enabled){
-        expanded=enabled;int visibility=enabled?View.GONE:View.VISIBLE;headerRow.setVisibility(visibility);toolbar.setVisibility(visibility);
-        if(!enabled)host.fit(BrowserViewport.NORMAL);
-        expandedBar.setVisibility(enabled?View.VISIBLE:View.GONE);expandedBar.refresh();
+        if(!enabled)landscapeVideo.exit();expanded=enabled;if(!enabled)host.fit(BrowserViewport.NORMAL);renderFullscreen();
+    }
+    private void renderFullscreen(){
+        LandscapeVideo.Mode mode=landscapeVideo.mode();boolean enabled=expanded||customVideo!=null||mode!=LandscapeVideo.Mode.NONE;
+        int visibility=enabled?View.GONE:View.VISIBLE;headerRow.setVisibility(visibility);toolbar.setVisibility(visibility);
+        expandedBar.setVisibility(enabled&&customVideo==null&&mode!=LandscapeVideo.Mode.VIDEO?View.VISIBLE:View.GONE);expandedBar.refresh();
         if(enabled){address.clearFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);}
         BrowserViewport.immersive(this,enabled);
     }
-    @Override public void onBackPressed(){if(expanded){expandPage(false);return;}if(web!=null&&web.canGoBack())web.goBack();else closeSession();}
+    private void hideCustomVideo(){if(customVideo!=null){activityRoot.removeView(customVideo);customVideo=null;WebChromeClient.CustomViewCallback cb=customVideoCallback;customVideoCallback=null;if(cb!=null)cb.onCustomViewHidden();renderFullscreen();}}
+    private boolean mayRotateVideo(){return active&&!leaving&&ready&&screenOrientation==Configuration.ORIENTATION_LANDSCAPE&&web!=null&&customVideo==null&&BrowserSession.safeUrl(lastUrl)&&!BrowserAuthentication.sensitive(lastUrl);}
+    @Override public void onConfigurationChanged(Configuration configuration){
+        super.onConfigurationChanged(configuration);int old=screenOrientation;screenOrientation=configuration.orientation;if(old==screenOrientation)return;
+        if(screenOrientation==Configuration.ORIENTATION_LANDSCAPE){if(mayRotateVideo())landscapeVideo.enter(web,this::mayRotateVideo);if(customVideo!=null)renderFullscreen();}
+        else if(screenOrientation==Configuration.ORIENTATION_PORTRAIT){landscapeVideo.exit();hideCustomVideo();}
+    }
+    @Override public void onBackPressed(){if(customVideo!=null){hideCustomVideo();return;}if(landscapeVideo.pendingOrActive()){landscapeVideo.exit();return;}if(expanded){expandPage(false);return;}if(web!=null&&web.canGoBack())web.goBack();else closeSession();}
     private void closeSession(){if(leaving)return;leaving=true;clean();finish();}
     private void clean(){
-        active=false;handler.removeCallbacksAndMessages(null);if(translation!=null){translation.close();translation=null;}
+        active=false;handler.removeCallbacksAndMessages(null);if(landscapeVideo!=null)landscapeVideo.exit();hideCustomVideo();if(translation!=null){translation.close();translation=null;}
         if(web!=null){web.stopLoading();web.clearHistory();web.clearCache(true);web.clearFormData();if(host!=null)host.removeView(web);web.destroy();web=null;}
         try{WebStorage.getInstance().deleteAllData();CookieManager.getInstance().removeAllCookies(null);CookieManager.getInstance().flush();}catch(RuntimeException ignored){}
     }
-    @Override protected void onPause(){active=false;handler.removeCallbacks(translateTick);if(web!=null)web.onPause();wasPaused=true;super.onPause();}
+    @Override protected void onPause(){active=false;landscapeVideo.exit();handler.removeCallbacks(translateTick);if(web!=null)web.onPause();wasPaused=true;super.onPause();}
     @Override protected void onResume(){super.onResume();if(wasPaused&&AppLock.enabled(this,"app")){closeSession();return;}active=true;if(web!=null)web.onResume();handler.removeCallbacks(translateTick);translateTick.run();}
     @Override protected void onDestroy(){clean();super.onDestroy();if(isFinishing())android.os.Process.killProcess(android.os.Process.myPid());}
     private static void delete(File f){if(f.isDirectory()){File[] a=f.listFiles();if(a!=null)for(File x:a)delete(x);}f.delete();}

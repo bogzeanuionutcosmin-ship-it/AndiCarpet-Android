@@ -2,7 +2,7 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-page-translation.cjs', 'tools/test-shiva-android-runtime.sh']
+    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-landscape-video.cjs', 'tools/test-page-translation.cjs', 'tools/test-shiva-android-runtime.sh']
   workflow_dispatch:
     inputs:
       publish:
@@ -50,6 +50,7 @@ jobs:
           node --check app/src/main/assets/manifest_observation.js
           node tools/test-manifest-observation.cjs
           node tools/test-media-observation.cjs
+          node tools/test-landscape-video.cjs
           node --check app/src/main/assets/page_translation.js
           node tools/test-page-translation.cjs
       - name: Test and compile

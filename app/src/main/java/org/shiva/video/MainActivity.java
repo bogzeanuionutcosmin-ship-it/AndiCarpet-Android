@@ -3,6 +3,7 @@ package org.shiva.video;
 import android.app.*;
 import android.content.*;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -31,6 +32,8 @@ public class MainActivity extends Activity {
     private String mediaScript="(function(){return {videos:[]}})()",manifestScript="";
     private BrowserViewport.Host pageHost;
     private BrowserViewport.Controls expandedBar;
+    private LandscapeVideo landscapeVideo;
+    private int screenOrientation;
     private TextView currentTabTitle;
     private Button tabOverview;
     private Dialog tabDialog;
@@ -230,6 +233,8 @@ public class MainActivity extends Activity {
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
         progress.setProgressTintList(ColorStateList.valueOf(0xff60a5fa));browserPanel.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
         pageHost=new BrowserViewport.Host(this);pageHost.setBackgroundColor(ThemePrefs.color(this,BG));
+        landscapeVideo=new LandscapeVideo(this,pageHost,this::renderFullscreen);
+        screenOrientation=getResources().getConfiguration().orientation;
         expandedBar=new BrowserViewport.Controls(this,pageHost,()->setFullscreen(false));expandedBar.setVisibility(View.GONE);
         browserPanel.addView(expandedBar,new LinearLayout.LayoutParams(-1,dp(44)));
         browserPanel.addView(pageHost,new LinearLayout.LayoutParams(-1,0,1));
@@ -282,7 +287,7 @@ public class MainActivity extends Activity {
 
     private void showDownloads(boolean show){showPanel(show?1:0);}
     private void showPanel(int tab){
-        if(tab!=0){if(fullBrowser)setFullscreen(false);captureCurrentPreview();}
+        if(tab!=0){landscapeVideo.exit();hideCustomVideo();if(fullBrowser)setFullscreen(false);captureCurrentPreview();}
         showingDownloads=tab==1;showingSearch=tab==2;
         if(current!=null&&current.hold!=null)current.hold.invalidate();
         if(web!=null){if(tab==0&&active)web.onResume();else if(tab!=0)web.onPause();}
@@ -488,16 +493,39 @@ public class MainActivity extends Activity {
     }
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW&&settings!=null&&settings.getBoolean("suspend_tabs",true))suspendInactive(true);}
     private void setFullscreen(boolean enabled){
-        fullBrowser=enabled;int visibility=enabled?View.GONE:View.VISIBLE;
+        if(!enabled)landscapeVideo.exit();
+        fullBrowser=enabled;if(!enabled&&pageHost!=null)pageHost.fit(BrowserViewport.NORMAL);
+        renderFullscreen();
+    }
+    private void renderFullscreen(){
+        LandscapeVideo.Mode mode=landscapeVideo==null?LandscapeVideo.Mode.NONE:landscapeVideo.mode();
+        boolean enabled=fullBrowser||customVideo!=null||mode!=LandscapeVideo.Mode.NONE;
+        int visibility=enabled?View.GONE:View.VISIBLE;
         for(View v:new View[]{topBar,tabBar,addressBar,bottomBar})if(v!=null)v.setVisibility(visibility);
-        boolean expanded=enabled&&customVideo==null;
-        if(!expanded&&pageHost!=null)pageHost.fit(BrowserViewport.NORMAL);
+        boolean expanded=enabled&&customVideo==null&&mode!=LandscapeVideo.Mode.VIDEO;
+        if(progress!=null&&current!=null)renderProgress(current);
         if(expandedBar!=null){expandedBar.setVisibility(expanded?View.VISIBLE:View.GONE);expandedBar.refresh();}
         if(enabled&&address!=null){address.clearFocus();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);}
         BrowserViewport.immersive(this,enabled);
     }
     private void hideCustomVideo(){
-        if(customVideo!=null){activityRoot.removeView(customVideo);customVideo=null;WebChromeClient.CustomViewCallback cb=customVideoCallback;customVideoCallback=null;if(cb!=null)cb.onCustomViewHidden();setFullscreen(false);}
+        if(customVideo!=null){activityRoot.removeView(customVideo);customVideo=null;WebChromeClient.CustomViewCallback cb=customVideoCallback;customVideoCallback=null;if(cb!=null)cb.onCustomViewHidden();renderFullscreen();}
+    }
+    private boolean mayRotateVideo(PageRuntime page){
+        return active&&!destroying&&screenOrientation==Configuration.ORIENTATION_LANDSCAPE&&page!=null&&page==current&&!page.closed&&page.reload==null&&page.view==web&&customVideo==null&&lockOverlay==null&&tabDialog==null&&!page.authPrompt&&!showingDownloads&&!showingSearch&&mediaPreview==null&&BrowserSession.safeUrl(page.state.url)&&!BrowserAuthentication.sensitive(page.state.url);
+    }
+    @Override public void onConfigurationChanged(Configuration configuration){
+        super.onConfigurationChanged(configuration);
+        int old=screenOrientation;screenOrientation=configuration.orientation;
+        if(old==screenOrientation)return;
+        if(current!=null&&current.hold!=null)current.hold.invalidate();
+        if(screenOrientation==Configuration.ORIENTATION_LANDSCAPE){
+            PageRuntime page=current;
+            if(mayRotateVideo(page))landscapeVideo.enter(page.view,()->mayRotateVideo(page));
+            if(customVideo!=null)renderFullscreen();
+        }else if(screenOrientation==Configuration.ORIENTATION_PORTRAIT){
+            landscapeVideo.exit();hideCustomVideo();
+        }
     }
     private void coverLock(){
         if(activityRoot==null||lockOverlay!=null)return;
@@ -690,6 +718,7 @@ public class MainActivity extends Activity {
     private void activatePage(BrowserSession.Page page,boolean load){
         if(page==null||!browserSession.select(page))return;
         if(current!=null&&current.state!=page){
+            landscapeVideo.exit();hideCustomVideo();
             current.lastUsed=SystemClock.elapsedRealtime();
             captureCurrentPreview();
             if(current.hold!=null)current.hold.invalidate();
@@ -711,7 +740,7 @@ public class MainActivity extends Activity {
     }
     private void destroyPage(PageRuntime runtime){
         if(runtime==null||runtime.closed)return;
-        if(runtime==current)closePreview();runtime.reload=null;runtime.closed=true;refreshServiceWorkerFilter();runtime.generation++;cancelYouTubeProbe(runtime);if(runtime.hold!=null)runtime.hold.close();
+        if(runtime==current){landscapeVideo.exit();hideCustomVideo();closePreview();}runtime.reload=null;runtime.closed=true;refreshServiceWorkerFilter();runtime.generation++;cancelYouTubeProbe(runtime);if(runtime.hold!=null)runtime.hold.close();
         if(runtime.translation!=null)runtime.translation.close();pageHost.removeView(runtime.view);runtime.view.destroy();
     }
     private void closePage(BrowserSession.Page page){
@@ -732,7 +761,7 @@ public class MainActivity extends Activity {
     }
     private void renderProgress(PageRuntime p){
         if(current!=p)return;
-        progress.setProgress(p.progress);progress.setVisibility(p.progress<100?View.VISIBLE:View.INVISIBLE);
+        progress.setProgress(p.progress);progress.setVisibility(customVideo!=null||landscapeVideo.mode()==LandscapeVideo.Mode.VIDEO?View.GONE:p.progress<100?View.VISIBLE:View.INVISIBLE);
     }
     private void reloadPage(){
         PageRuntime p=current;if(p==null||p.closed||web==null)return;
@@ -943,7 +972,7 @@ public class MainActivity extends Activity {
     private void closePreview(){if(mediaPreview!=null){mediaPreview.close();mediaPreview=null;}}
     private void resetPage(PageRuntime p){
         if(p.translation!=null)p.translation.navigation();
-        if(p==current)closePreview();p.primaryUrl=null;p.adUrls.clear();p.fragments.clear();p.manifestUrls.clear();p.observedRequests.clear();p.manifestError=null;
+        if(p==current){landscapeVideo.exit();hideCustomVideo();closePreview();}p.primaryUrl=null;p.adUrls.clear();p.fragments.clear();p.manifestUrls.clear();p.observedRequests.clear();p.manifestError=null;
         cancelYouTubeProbe(p);p.youtubeId=null;p.youtubeError=null;p.youtubeLoading=false;
         p.generation++;p.sources.clear();p.observedStreams.clear();p.seenManifests.clear();p.selectedUrl=null;p.followBest=true;p.playerObserved=false;p.protectedPlayer=false;p.videoDetails="";p.declaredUrls.clear();p.earlyOrigins.clear();p.pendingManifests.clear();p.playbackHeight=0;p.blockedAds.set(0);
         if(p.hold!=null)p.hold.invalidate();if(current==p){downloadReady();refreshSources();}
@@ -962,8 +991,8 @@ public class MainActivity extends Activity {
         applySite(page,page.state.url);
         view.setWebChromeClient(new WebChromeClient(){
             @Override public void onShowCustomView(View content,CustomViewCallback callback){
-                if(page!=current||!active||customVideo!=null){callback.onCustomViewHidden();return;}
-                customVideo=content;customVideoCallback=callback;activityRoot.addView(content,new FrameLayout.LayoutParams(-1,-1));setFullscreen(true);
+                if(page!=current||!active||customVideo!=null||lockOverlay!=null||showingDownloads||showingSearch){callback.onCustomViewHidden();return;}
+                landscapeVideo.exit();customVideo=content;customVideoCallback=callback;activityRoot.addView(content,new FrameLayout.LayoutParams(-1,-1));renderFullscreen();
             }
             @Override public void onHideCustomView(){if(page==current)hideCustomVideo();}
             @Override public void onProgressChanged(WebView w,int n){if(page.closed||w!=page.view)return;page.progress=n;renderProgress(page);}
@@ -1581,18 +1610,18 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(scan);scan.run();if(updater!=null)updater.resume();if(showingDownloads&&downloadsPanel!=null)downloadsPanel.start();
     }
     @Override protected void onPause(){
-        captureCurrentPreview();if(AppLock.enabled(this,"app")&&!authenticating){lockNeeded=true;coverLock();}active=false;closePreview();saveSession(true);BrowserCookiePolicy.flush();
+        landscapeVideo.exit();captureCurrentPreview();if(AppLock.enabled(this,"app")&&!authenticating){lockNeeded=true;coverLock();}active=false;closePreview();saveSession(true);BrowserCookiePolicy.flush();
         if(current!=null&&current.hold!=null)current.hold.invalidate();if(web!=null)web.onPause();
         handler.removeCallbacks(scan);if(updater!=null)updater.pause();if(downloadsPanel!=null)downloadsPanel.stop();super.onPause();
     }
     @Override protected void onStop(){saveSession(true);BrowserCookiePolicy.flush();super.onStop();}
     @Override protected void onSaveInstanceState(Bundle out){saveSession(true);BrowserCookiePolicy.flush();super.onSaveInstanceState(out);}
     @Override protected void onDestroy(){
-        hideCustomVideo();closePreview();saveSession(true);BrowserCookiePolicy.flush();if(tabDialog!=null)tabDialog.dismiss();if(tabPreviews!=null)tabPreviews.close();destroying=true;ServiceWorkerController.getInstance().setServiceWorkerClient(null);handler.removeCallbacksAndMessages(null);streamProbes.shutdownNow();youtubeProbes.shutdownNow();
+        landscapeVideo.exit();hideCustomVideo();closePreview();saveSession(true);BrowserCookiePolicy.flush();if(tabDialog!=null)tabDialog.dismiss();if(tabPreviews!=null)tabPreviews.close();destroying=true;ServiceWorkerController.getInstance().setServiceWorkerClient(null);handler.removeCallbacksAndMessages(null);streamProbes.shutdownNow();youtubeProbes.shutdownNow();
         if(downloadsPanel!=null)downloadsPanel.close();if(searchPanel!=null)searchPanel.close();
         for(PageRuntime page:new ArrayList<>(runtimes.values()))destroyPage(page);runtimes.clear();current=null;web=null;super.onDestroy();
     }
-    @Override public void onBackPressed(){if(lockOverlay!=null){finish();return;}if(customVideo!=null){hideCustomVideo();return;}if(fullBrowser){setFullscreen(false);return;}if(showingSearch){if(!searchPanel.back())showPanel(0);}else if(showingDownloads)showPanel(0);else if(!backPage())super.onBackPressed();}
+    @Override public void onBackPressed(){if(lockOverlay!=null){finish();return;}if(customVideo!=null){hideCustomVideo();return;}if(landscapeVideo.pendingOrActive()){landscapeVideo.exit();return;}if(fullBrowser){setFullscreen(false);return;}if(showingSearch){if(!searchPanel.back())showPanel(0);}else if(showingDownloads)showPanel(0);else if(!backPage())super.onBackPressed();}
     private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
 }
 

@@ -1,6 +1,8 @@
 package org.shiva.video;
 
 import android.app.Dialog;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -25,6 +27,10 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 
 import static org.junit.Assert.*;
 
@@ -103,6 +109,73 @@ public final class BrowserRuntimeTest {
             @Override public String getMethod(){return "GET";}
             @Override public Map<String,String> getRequestHeaders(){return Collections.emptyMap();}
         };
+    }
+
+    private static void waitFor(String label,BooleanSupplier condition) throws Exception {
+        long end=android.os.SystemClock.elapsedRealtime()+25000;
+        do{if(condition.getAsBoolean())return;Thread.sleep(150);}while(android.os.SystemClock.elapsedRealtime()<end);
+        fail(label);
+    }
+    private static String javascript(ActivityScenario<MainActivity> scenario,String script){
+        CountDownLatch ready=new CountDownLatch(1);AtomicReference<String> result=new AtomicReference<>();
+        scenario.onActivity(a->web(a).evaluateJavascript(script,value->{result.set(value);ready.countDown();}));
+        try{assertTrue("JavaScript callback",ready.await(5,TimeUnit.SECONDS));}catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}
+        return result.get();
+    }
+    private static int orientation(ActivityScenario<MainActivity> scenario){
+        java.util.concurrent.atomic.AtomicInteger value=new java.util.concurrent.atomic.AtomicInteger();
+        scenario.onActivity(a->value.set(a.getResources().getConfiguration().orientation));return value.get();
+    }
+    /** Real local HTML video, actual Activity configuration change, no external video or account. */
+    @Test public void testRotationKeepsVideoAndPage() throws Exception {
+        String base64;
+        try(InputStream in=InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("rotation-fixture-base64.txt");ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);base64=out.toString("UTF-8");
+        }
+        String html="<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            +"<body style='margin:0'><video id='clip' controls muted playsinline style='width:320px;max-width:100%;height:180px' src='data:video/mp4;base64,"+base64+"'></video>"
+            +"<script>window.rotationMarker=37;document.getElementById('clip').play().catch(()=>{});</script></body>";
+        AtomicReference<MainActivity> originalActivity=new AtomicReference<>();AtomicReference<WebView> originalWeb=new AtomicReference<>();
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            scenario.onActivity(a->{a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);});
+            waitFor("Portrait before playback",()->orientation(scenario)==Configuration.ORIENTATION_PORTRAIT);
+            scenario.onActivity(a->{originalActivity.set(a);originalWeb.set(web(a));
+                // Only this disposable synthetic local fixture bypasses the autoplay prompt.
+                web(a).getSettings().setMediaPlaybackRequiresUserGesture(false);
+                web(a).loadDataWithBaseURL(FIXTURE+"/rotation",html,"text/html","UTF-8",null);
+            });
+            waitFor("Fixture video playing",()->"true".equals(javascript(scenario,"!!(window.rotationMarker===37&&document.getElementById('clip')&&!document.getElementById('clip').paused&&document.getElementById('clip').currentTime>0.3)")));
+            javascript(scenario,"window.beforeRotationTime=document.getElementById('clip').currentTime");
+            scenario.onActivity(a->a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+            waitFor("Actual landscape orientation",()->orientation(scenario)==Configuration.ORIENTATION_LANDSCAPE);
+            waitFor("Playing video fitted in landscape",()->"true".equals(javascript(scenario,"document.getElementById('clip').style.position==='fixed'&&window.rotationMarker===37")));
+            scenario.onActivity(a->{assertSame(originalActivity.get(),a);assertSame(originalWeb.get(),web(a));
+                assertEquals(View.GONE,field(a,"topBar",View.class).getVisibility());
+                assertEquals(LandscapeVideo.Mode.VIDEO,field(a,"landscapeVideo",LandscapeVideo.class).mode());});
+            assertEquals("true",javascript(scenario,"!document.getElementById('clip').paused&&document.getElementById('clip').currentTime>=window.beforeRotationTime"));
+            scenario.onActivity(a->a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+            waitFor("Return to portrait",()->orientation(scenario)==Configuration.ORIENTATION_PORTRAIT);
+            waitFor("Original player style restored",()->"true".equals(javascript(scenario,"document.getElementById('clip').style.position===''&&document.getElementById('clip').style.width==='320px'&&window.rotationMarker===37")));
+            scenario.onActivity(a->{assertSame(originalActivity.get(),a);assertSame(originalWeb.get(),web(a));assertEquals(View.VISIBLE,field(a,"topBar",View.class).getVisibility());});
+            assertEquals("true",javascript(scenario,"!document.getElementById('clip').paused&&document.getElementById('clip').currentTime>=window.beforeRotationTime"));
+            javascript(scenario,"document.getElementById('clip').pause()");
+            scenario.onActivity(a->a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+            waitFor("Landscape with paused video",()->orientation(scenario)==Configuration.ORIENTATION_LANDSCAPE);
+            assertEquals("true",javascript(scenario,"document.getElementById('clip').paused&&document.getElementById('clip').style.position===''"));
+            scenario.onActivity(a->{assertSame(originalActivity.get(),a);assertSame(originalWeb.get(),web(a));assertEquals(View.VISIBLE,field(a,"topBar",View.class).getVisibility());
+                a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);});
+            waitFor("Restore emulator orientation",()->orientation(scenario)==Configuration.ORIENTATION_PORTRAIT);
+            // Also exercise the actual registered WebChromeClient custom-view lifecycle.
+            AtomicReference<View> nativeView=new AtomicReference<>();AtomicBoolean nativeHidden=new AtomicBoolean();
+            scenario.onActivity(a->{View overlay=new View(a);nativeView.set(overlay);
+                web(a).getWebChromeClient().onShowCustomView(overlay,()->nativeHidden.set(true));
+                assertSame(overlay,field(a,"customVideo",View.class));a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);});
+            waitFor("Native custom view landscape",()->orientation(scenario)==Configuration.ORIENTATION_LANDSCAPE);
+            scenario.onActivity(a->{assertSame(originalActivity.get(),a);assertSame(originalWeb.get(),web(a));
+                assertSame(nativeView.get(),field(a,"customVideo",View.class));assertFalse(nativeHidden.get());a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);});
+            waitFor("Native custom view exits in portrait",()->orientation(scenario)==Configuration.ORIENTATION_PORTRAIT&&nativeHidden.get());
+            scenario.onActivity(a->{assertNull(field(a,"customVideo",View.class));assertEquals(View.VISIBLE,field(a,"topBar",View.class).getVisibility());assertSame(originalWeb.get(),web(a));});
+        }
     }
 
     /** CI clears only the debug application's data before this test. */
