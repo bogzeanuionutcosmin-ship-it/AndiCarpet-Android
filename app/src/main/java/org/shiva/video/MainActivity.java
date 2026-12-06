@@ -36,6 +36,10 @@ public class MainActivity extends Activity {
     private DiagnosticJournal journal;
     private ImageHold imageHold;
     private final Set<String> observedStreams=ConcurrentHashMap.newKeySet();
+    private final Set<String> seenManifests=ConcurrentHashMap.newKeySet();
+    private final ExecutorService streamProbes=new ThreadPoolExecutor(2,2,0L,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(16),new ThreadPoolExecutor.DiscardPolicy());
+    private String browserAgent;
+    private StreamDownloads streamDownloads;
     private final Map<String,Source> sources=new LinkedHashMap<>();
     private final List<Source> shown=new ArrayList<>();
     private final Handler handler=new Handler(Looper.getMainLooper());
@@ -47,21 +51,25 @@ public class MainActivity extends Activity {
     private int dp(float x){return Math.round(x*getResources().getDisplayMetrics().density);}
 
     private static final class Source {
-        final String url;
+        final String url,key;
+        final StreamManifest.Variant stream;
         String mime;
         int w,h;
-        Source(String url,String mime){this.url=url;this.mime=mime;}
+        Source(String url,String mime){this.url=url;this.key=url;this.mime=mime;this.stream=null;}
+        Source(String key,StreamManifest.Variant stream){this.url=stream.url;this.key=key;this.stream=stream;this.w=stream.width;this.h=stream.height;}
+        long rate(){return stream==null?0:stream.bandwidth;}
         long pixels(){return (long)w*h;}
         String label(int index){
             String host=Uri.parse(url).getHost();
             return (h>0?w+" × "+h+" · ":"Rezoluție necunoscută · ")+
-                (host==null?"video":host)+" #"+index;
+                (stream==null?"Direct":stream.label)+(rate()>0?" · "+(rate()/1000)+" kbps":"")+" · "+(host==null?"video":host)+" #"+index;
         }
     }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         journal=new DiagnosticJournal(this);
+        streamDownloads=StreamDownloads.get(this);
         settings=getSharedPreferences("browser_settings",MODE_PRIVATE);
         adBlockEnabled=settings.getBoolean("adblock",true);
         getWindow().setStatusBarColor(BG);
@@ -133,7 +141,7 @@ public class MainActivity extends Activity {
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent){}
             @Override public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){
                 if(refreshing||position<0||position>=shown.size())return;
-                String newUrl=shown.get(position).url;
+                String newUrl=shown.get(position).key;
                 if(!Objects.equals(selectedUrl,newUrl)){followBest=position==0;selectedUrl=newUrl;}
             }
         });
@@ -173,6 +181,11 @@ public class MainActivity extends Activity {
         WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setMediaPlaybackRequiresUserGesture(true);s.setSupportMultipleWindows(false);
+        browserAgent=s.getUserAgentString();
+        CookieManager cookies=CookieManager.getInstance();cookies.setAcceptCookie(true);
+        // Keep site sessions in the normal app-local WebView cookie/DOM storage.
+        // Do not enable cross-site third-party cookies solely to download content.
+        cookies.setAcceptThirdPartyCookies(web,false);
         web.setWebChromeClient(new WebChromeClient(){
             @Override public void onProgressChanged(WebView view,int n){progress.setProgress(n);progress.setVisibility(n<100?View.VISIBLE:View.INVISIBLE);}
         });
@@ -189,9 +202,10 @@ public class MainActivity extends Activity {
                 return true;
             }
             @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap icon){
-                generation++;sources.clear();probed.clear();observedStreams.clear();selectedUrl=null;followBest=true;refreshSources();
-                if(isHttps(url)){address.setText(url);detect(url,null,0,0,generation);}
+                generation++;sources.clear();probed.clear();observedStreams.clear();seenManifests.clear();selectedUrl=null;followBest=true;refreshSources();
+                if(isHttps(url)){address.setText(url);observeStream(url,null);detect(url,null,0,0,generation);}
             }
+            @Override public void onPageFinished(WebView view,String url){CookieManager.getInstance().flush();}
             @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest req){
                 Uri requestUrl=req.getUrl();
                 if(AdBlockRules.blocks(requestUrl.getHost(),adBlockEnabled,req.isForMainFrame()))
@@ -236,7 +250,6 @@ public class MainActivity extends Activity {
     }
     private void probe(Source source,long gen){
         String url=source.url;String ua=web.getSettings().getUserAgentString();
-        String cookies=CookieManager.getInstance().getCookie(url);
         Map<String,String> headers=new HashMap<>();headers.put("User-Agent",ua);
         
         probes.execute(()->{
@@ -273,19 +286,27 @@ public class MainActivity extends Activity {
         if(adapter==null||download==null)return;
         refreshing=true;
         shown.clear();shown.addAll(sources.values());
-        shown.sort((a,b)->Long.compare(b.pixels(),a.pixels()));
+        shown.sort((a,b)->{int cmp=Long.compare(b.pixels(),a.pixels());return cmp!=0?cmp:Long.compare(b.rate(),a.rate());});
         adapter.setNotifyOnChange(false);adapter.clear();
         if(shown.isEmpty()){adapter.add("Niciun video detectat");selectedUrl=null;}
         else for(int i=0;i<shown.size();i++)adapter.add(shown.get(i).label(i+1));
         int pos=0;
-        if(!followBest&&selectedUrl!=null)for(int i=0;i<shown.size();i++)if(shown.get(i).url.equals(selectedUrl)){pos=i;break;}
-        if(!shown.isEmpty())selectedUrl=shown.get(pos).url;
+        if(!followBest&&selectedUrl!=null)for(int i=0;i<shown.size();i++)if(shown.get(i).key.equals(selectedUrl)){pos=i;break;}
+        if(!shown.isEmpty())selectedUrl=shown.get(pos).key;
         adapter.notifyDataSetChanged();quality.setSelection(pos,false);
         quality.setEnabled(!shown.isEmpty());download.setEnabled(!shown.isEmpty());download.setAlpha(shown.isEmpty()?.45f:1f);
-        status.setText(shown.isEmpty()?"Pornește un videoclip pentru detectare":shown.size()+" surse directe • max. rezoluție cunoscută implicit");
+        status.setText(shown.isEmpty()?"Pornește un videoclip pentru detectare":shown.size()+" surse media • max. rezoluție cunoscută implicit");
         refreshing=false;
     }
     private void download(Source source){
+        if(source.stream!=null){
+            if(streamDownloads.enqueue(source.stream,browserAgent)){
+                download.setText("Downloading…");status.setText("Flux în coadă • vezi Descărcări");
+                handler.postDelayed(()->{if(!isDestroyed())download.setText("↓ DOWNLOAD");},2800);
+                toast("Flux pornit. Păstrează SHIVA deschisă până se finalizează.");
+            }else toast("Coada este plină. Așteaptă finalizarea unui flux.");
+            return;
+        }
         try{
             String name=URLUtil.guessFileName(source.url,null,source.mime);
             name=name.replaceAll("[^a-zA-Z0-9._-]","_");
@@ -308,15 +329,44 @@ public class MainActivity extends Activity {
         if(!isHttps(url))return;
         String p=Uri.parse(url).getPath();if(p==null)return;p=p.toLowerCase(Locale.ROOT);
         String m=mime==null?"":mime.toLowerCase(Locale.ROOT);
-        if(p.endsWith(".m3u8")||m.contains("mpegurl"))observedStreams.add("HLS / M3U8");
-        else if(p.endsWith(".mpd")||m.contains("dash+xml"))observedStreams.add("DASH / MPD");
+        String kind=StreamManifest.kind(url,mime);
+        if(!kind.isEmpty()){
+            observedStreams.add(kind.equals("HLS")?"HLS / M3U8":"DASH / MPD");
+            long gen=generation;
+            if(seenManifests.size()<12&&seenManifests.add(url))inspectManifest(url,kind,gen);
+        }
         else if(p.endsWith(".m4s")||p.endsWith(".ts"))observedStreams.add("Flux video fragmentat");
     }
+    private void inspectManifest(String url,String kind,long gen){
+        streamProbes.execute(()->{
+            if(gen!=generation||Thread.currentThread().isInterrupted())return;
+            try{
+                StreamNetwork.Manifest manifest=new StreamNetwork(browserAgent).manifest(url);
+                List<StreamManifest.Variant> list=kind.equals("HLS")?StreamManifest.hls(manifest.url,manifest.text):StreamManifest.dash(manifest.url,manifest.text);
+                runOnUiThread(()->{
+                    if(isDestroyed()||gen!=generation)return;
+                    int i=0;
+                    for(StreamManifest.Variant variant:list){
+                        String key=kind.equals("HLS")?variant.url:variant.url+"#dash-"+i;
+                        i++;
+                        Source old=sources.get(key);
+                        if(old!=null&&old.stream!=null&&old.h>=variant.height&&old.stream.audioUrl!=null)continue;
+                        if(old!=null&&old.stream!=null&&old.h>variant.height)continue;
+                        if(old==null&&sources.size()>=60)break;
+                        sources.put(key,new Source(key,variant));
+                    }
+                    refreshSources();
+                });
+            }catch(Exception e){
+                if(gen==generation)journal.event(kind,url,e instanceof StreamManifest.Unsupported?e.getMessage():"Citirea manifestului a eșuat ("+e.getClass().getSimpleName()+").","Verifică Error log, accesul normal la sursă și formatul fluxului.");
+            }
+        });
+    }
     private void diagnosePage(){
-        String details=sources.isEmpty()?"Nu există o sursă video directă detectată.":"Surse video directe detectate: "+sources.size();
+        String details=sources.isEmpty()?"Nu există o sursă video compatibilă detectată.":"Surse video compatibile detectate: "+sources.size();
         if(!observedStreams.isEmpty())details+="\nFormate observate: "+String.join(", ",new TreeSet<>(observedStreams))+".";
         if(sources.isEmpty())journal.event("Diagnostic video",web.getUrl(),details,
-            observedStreams.isEmpty()?"Pornește videoclipul și reîncarcă pagina dacă este necesar. Verifică dacă AdBlock interferează.":"Aceste fluxuri nu sunt încă acceptate pentru descărcare directă. Este necesar suportul corespunzător pentru stream.");
+            observedStreams.isEmpty()?"Pornește videoclipul și reîncarcă pagina dacă este necesar. Verifică dacă AdBlock interferează.":"Verifică erorile de manifest. Sunt acceptate fluxuri HLS VOD și DASH statice neprotejate, în structurile suportate; blob fără manifest și fluxurile protejate nu sunt acceptate.");
         String report=details+"\n\n"+journal.report();
         new AlertDialog.Builder(this).setTitle("Diagnostic / Error log").setMessage(report)
             .setPositiveButton("Copiază",(d,w)->{journal.copy(this,report);toast("Log copiat.");}).setNegativeButton("Închide",null).show();
@@ -344,8 +394,8 @@ public class MainActivity extends Activity {
         }catch(Exception e){journal.event("Imagine",image.url,"Pornirea descărcării a eșuat: "+e.getClass().getSimpleName(),"Reîncarcă pagina și încearcă din nou.");toast("Imaginea nu a putut fi descărcată. Vezi Error log.");}
     }
     @Override protected void onResume(){super.onResume();active=true;handler.removeCallbacks(scan);scan.run();if(updater!=null)updater.resume();if(showingDownloads&&downloadsPanel!=null)downloadsPanel.start();}
-    @Override protected void onPause(){active=false;if(imageHold!=null)imageHold.cancel();handler.removeCallbacks(scan);if(updater!=null)updater.pause();if(downloadsPanel!=null)downloadsPanel.stop();super.onPause();}
-    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);if(imageHold!=null)imageHold.close();probes.shutdownNow();if(downloadsPanel!=null)downloadsPanel.close();web.destroy();super.onDestroy();}
+    @Override protected void onPause(){CookieManager.getInstance().flush();active=false;if(imageHold!=null)imageHold.cancel();handler.removeCallbacks(scan);if(updater!=null)updater.pause();if(downloadsPanel!=null)downloadsPanel.stop();super.onPause();}
+    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);if(imageHold!=null)imageHold.close();probes.shutdownNow();streamProbes.shutdownNow();if(downloadsPanel!=null)downloadsPanel.close();web.destroy();super.onDestroy();}
     @Override public void onBackPressed(){if(showingDownloads)showDownloads(false);else if(web.canGoBack())web.goBack();else super.onBackPressed();}
     private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
 }

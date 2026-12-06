@@ -19,6 +19,7 @@ final class DownloadsPanel extends LinearLayout {
     private final Activity a;
     private final DownloadManager manager;
     private final DiagnosticJournal journal;
+    private final StreamDownloads streams;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final LinearLayout list;
@@ -30,7 +31,7 @@ final class DownloadsPanel extends LinearLayout {
         @Override public void run(){if(!running||closed)return;refresh();handler.postDelayed(this,1200);}
     };
     DownloadsPanel(Activity a){
-        super(a);this.a=a;manager=(DownloadManager)a.getSystemService(Context.DOWNLOAD_SERVICE);journal=new DiagnosticJournal(a);
+        super(a);this.a=a;manager=(DownloadManager)a.getSystemService(Context.DOWNLOAD_SERVICE);journal=new DiagnosticJournal(a);streams=StreamDownloads.get(a);
         setOrientation(VERTICAL);setBackgroundColor(BG);setPadding(dp(12),dp(10),dp(12),dp(8));
         LinearLayout header=new LinearLayout(a);header.setGravity(Gravity.CENTER_VERTICAL);addView(header);
         TextView title=label("Descărcări",21,LIGHT);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LayoutParams(0,-2,1));
@@ -84,13 +85,37 @@ final class DownloadsPanel extends LinearLayout {
     private void render(List<Item> items){
         int active=0,done=0,failed=0;StringBuilder fingerprint=new StringBuilder();
         for(Item i:items){if(i.active())active++;else if(i.invalidContent()||i.status==DownloadManager.STATUS_FAILED)failed++;else if(i.status==DownloadManager.STATUS_SUCCESSFUL)done++;fingerprint.append(i.fingerprint()).append('\n');}
+        List<StreamDownloads.Job> streamJobs=streams.snapshot();
+        for(StreamDownloads.Job j:streamJobs){if(j.active())active++;else if(j.state.equals("Finalizat"))done++;else failed++;fingerprint.append(j.fingerprint()).append('\n');}
         summary.setText(active+" active • "+done+" finalizate • "+failed+" eșuate");
         String next=fingerprint.toString();
         if(next.equals(previous)&&list.getChildCount()>0)return;previous=next;
         int y=scroll.getScrollY();list.removeAllViews();
-        if(items.isEmpty()){TextView empty=label("Nicio descărcare. Pornește un video sau ține apăsat pe o imagine timp de 2 secunde.",14,MUTED);empty.setPadding(dp(8),dp(20),dp(8),dp(20));list.addView(empty);return;}
+        if(items.isEmpty()&&streamJobs.isEmpty()){TextView empty=label("Nicio descărcare. Pornește un video sau ține apăsat pe o imagine timp de 2 secunde.",14,MUTED);empty.setPadding(dp(8),dp(20),dp(8),dp(20));list.addView(empty);return;}
+        for(StreamDownloads.Job j:streamJobs)renderStream(j);
         for(Item i:items)renderItem(i);
         scroll.post(()->scroll.scrollTo(0,y));
+    }
+    private void renderStream(StreamDownloads.Job j){
+        LinearLayout row=new LinearLayout(a);row.setOrientation(VERTICAL);row.setPadding(dp(12),dp(12),dp(12),dp(12));row.setBackground(rounded(PANEL));
+        LayoutParams rp=new LayoutParams(-1,-2);rp.bottomMargin=dp(8);list.addView(row,rp);
+        TextView name=label(j.title,15,LIGHT);name.setTypeface(null,Typeface.BOLD);row.addView(name);
+        TextView state=label(j.state+" · "+bytes(j.bytes),12,j.state.equals("Eșuat")?0xfffca5a5:j.state.equals("Finalizat")?0xff86efac:MUTED);row.addView(state);
+        if(j.active()){
+            ProgressBar p=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);
+            if(j.total<=0||j.state.equals("Se asamblează"))p.setIndeterminate(true);
+            else{p.setMax(j.total);p.setProgress(j.done);}
+            row.addView(p,new LayoutParams(-1,dp(8)));
+            if(j.total>0)row.addView(label(j.done+" / "+j.total+" segmente",12,MUTED));
+        }else{
+            Button action=btn(j.state.equals("Finalizat")?"Deschide video":"Detalii eroare / Copiază");
+            LayoutParams bp=new LayoutParams(-1,dp(40));bp.topMargin=dp(8);row.addView(action,bp);
+            action.setOnClickListener(v->{
+                if(!j.state.equals("Finalizat")){showLog("Eroare flux",j.error);return;}
+                try{a.startActivity(Intent.createChooser(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(j.uri),j.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"Deschide video"));}
+                catch(Exception e){Toast.makeText(a,"Fișier indisponibil sau player incompatibil.",Toast.LENGTH_LONG).show();}
+            });
+        }
     }
     private void renderItem(Item i){
         LinearLayout row=new LinearLayout(a);row.setOrientation(VERTICAL);row.setPadding(dp(12),dp(12),dp(12),dp(12));row.setBackground(rounded(PANEL));
