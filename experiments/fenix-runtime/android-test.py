@@ -43,6 +43,9 @@ def target(tree, names):
 
 
 def onboarding_point(tree):
+    # Decline the disposable emulator's optional default-browser role dialog.
+    if any('as your default browser app?' in node.get('text', '') for node in tree.iter('node')):
+        return target(tree, ('Cancel',))
     point = target(tree, ('Skip', 'Not now', 'Start browsing', 'Skip for now', 'Maybe later', 'No thanks', 'Get started'))
     if point:
         return point
@@ -160,6 +163,27 @@ def main():
         wait_label(('Download fixture 2160p',), press=True)
         await_download(hashlib.sha256(args.media_file.read_bytes()).digest(), args.output)
         await_event(args.event_file, '/media/video-2160.mp4', True, after=mark)
+        # Separate, simulated external-provider sign in, not Google OAuth.
+        navigate('/watch')
+        wait_label(('End fixture session',), press=True)
+        wait_label(('Fixture signed out',))
+        mark = len(events(args.event_file))
+        wait_label(('Continue with demo identity provider',), press=True)
+        wait_label(('Approve demo connection',), press=True)
+        wait_label(('Fixture session active',))
+        await_event(args.event_file, '/sso/callback', False, status=303, after=mark)
+        await_event(args.event_file, '/watch', True, after=mark)
+        print('PASS: cross-site synthetic provider redirect authenticates the original browser site', flush=True)
+        mark = len(events(args.event_file))
+        wait_label(('Open second fixture tab',), press=True)
+        await_event(args.event_file, '/second', True, after=mark)
+        adb('shell', 'am', 'force-stop', PACKAGE)
+        mark = len(events(args.event_file))
+        navigate('/watch')
+        wait_label(('Fixture session active',))
+        await_event(args.event_file, '/watch', True, after=mark)
+        assert len([e for e in events(args.event_file) if e['route'] == '/login']) == 1
+        print('PASS: synthetic external-provider session shared across tabs and retained after browser restart', flush=True)
     except Exception:
         try:
             (args.output / 'failure-ui.xml').write_text(ET.tostring(screen(), encoding='unicode'))

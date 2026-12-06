@@ -25,6 +25,12 @@ class UI(unittest.TestCase):
         ET.SubElement(tree, 'node', {'package': module.PACKAGE, 'content-desc': 'By continuing, you agree to the Firefox Terms of Use.'})
         self.assertEqual(module.onboarding_point(tree), (50, 50))
 
+    def test_default_browser_dialog_is_declined(self):
+        tree = ET.fromstring('<hierarchy><node text="Cancel" bounds="[0,0][100,100]"/></hierarchy>')
+        self.assertIsNone(module.onboarding_point(tree))
+        ET.SubElement(tree, 'node', {'text': 'Set Firefox as your default browser app?'})
+        self.assertEqual(module.onboarding_point(tree), (50, 50))
+
     def test_empty_bounds(self):
         tree = ET.fromstring('<hierarchy><node text="Skip" bounds="[0,0][0,0]"/></hierarchy>')
         self.assertIsNone(module.target(tree, ('Skip',)))

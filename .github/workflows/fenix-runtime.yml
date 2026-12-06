@@ -21,7 +21,7 @@ jobs:
           java-version: '17'
       - name: Validate fixture and UI matcher
         run: |
-          node --test experiments/fenix-runtime/test-fixture.cjs
+          node --test experiments/fenix-runtime/test-fixture.cjs experiments/fenix-runtime/test-demo-sso.cjs
           python3 experiments/fenix-runtime/test-android-test.py
           bash -n experiments/fenix-runtime/run-android.sh
       - uses: android-actions/setup-android@v3

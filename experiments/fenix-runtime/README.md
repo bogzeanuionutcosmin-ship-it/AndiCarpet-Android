@@ -72,3 +72,25 @@ Local fixture and UI matching only:
     node --test experiments/fenix-runtime/test-fixture.cjs
     python3 experiments/fenix-runtime/test-android-test.py
     bash -n experiments/fenix-runtime/run-android.sh
+
+## Cross-site sign-in return regression (synthetic only)
+
+The runtime fixture now includes an independent **local demonstration provider**
+(`localhost:18080`) and site (`127.0.0.1:18080`). The browser follows a normal
+cross-site redirect, user-clicks the demo approval, returns to the fixed site
+callback, and acquires the site's own persistent session. The fixture rejects
+missing/wrong browser state, invalid code, repeated approval/callback and other
+hosts; neither credentials nor tokens from an external identity provider exist.
+The server records only fixed route names, statuses and whether the synthetic
+session was present, never state/code values. Android repeats the second-tab and
+force-stop/restart checks after this separate sign-in. These are not real OAuth
+provider integration or proof of Google compatibility.
+
+    node --test experiments/fenix-runtime/test-fixture.cjs experiments/fenix-runtime/test-demo-sso.cjs
+    SHIVA_BROWSER_ENGINE=firefox node experiments/fenix-runtime/test-demo-sso-browser.cjs
+
+The HTTP regression and real desktop Firefox persistent-profile navigation
+passed locally. The initial two stock Android runs failed before visiting the
+site: first the first-run terms screen, then the optional default-browser role
+chooser. The updated UI driver explicitly declines that dialog only on its
+fresh disposable test emulator. Real Android success is still required.
