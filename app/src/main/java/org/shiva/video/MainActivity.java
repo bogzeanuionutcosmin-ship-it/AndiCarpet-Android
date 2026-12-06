@@ -22,12 +22,13 @@ public class MainActivity extends Activity {
     private static final int BG=0xff0d1421, PANEL=0xff1a2636, BLUE=0xff2563eb, LIGHT=0xffe6eefb, MUTED=0xffa5b6cb;
     private WebView web;
     private EditText address;
-    private Button download, update, browserTab, downloadsTab;
+    private Button download, update, browserTab, downloadsTab, searchTab;
     private LinearLayout browserPanel;
     private DownloadsPanel downloadsPanel;
+    private ReverseSearchPanel searchPanel;
     private SharedPreferences settings;
     private volatile boolean adBlockEnabled;
-    private boolean showingDownloads;
+    private boolean showingDownloads, showingSearch;
     private Spinner quality;
     private TextView status;
     private ProgressBar progress;
@@ -103,10 +104,12 @@ public class MainActivity extends Activity {
 
         LinearLayout tabs=new LinearLayout(this);tabs.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,dp(44));tp.topMargin=dp(8);top.addView(tabs,tp);
-        browserTab=button("Browser",BLUE);downloadsTab=button("Descărcări",PANEL);
+        browserTab=button("Browser",BLUE);downloadsTab=button("Descărcări",PANEL);searchTab=button("Caută poze",PANEL);
         LinearLayout.LayoutParams firstTab=new LinearLayout.LayoutParams(0,-1,1);firstTab.rightMargin=dp(6);
-        tabs.addView(browserTab,firstTab);tabs.addView(downloadsTab,new LinearLayout.LayoutParams(0,-1,1));
-        browserTab.setOnClickListener(v->showDownloads(false));downloadsTab.setOnClickListener(v->showDownloads(true));
+        tabs.addView(browserTab,firstTab);
+        LinearLayout.LayoutParams middleTab=new LinearLayout.LayoutParams(0,-1,1);middleTab.rightMargin=dp(6);
+        tabs.addView(downloadsTab,middleTab);tabs.addView(searchTab,new LinearLayout.LayoutParams(0,-1,1));
+        browserTab.setOnClickListener(v->showDownloads(false));downloadsTab.setOnClickListener(v->showDownloads(true));searchTab.setOnClickListener(v->showPanel(2));
 
         browserPanel=vertical();root.addView(browserPanel,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout nav=new LinearLayout(this);nav.setGravity(Gravity.CENTER_VERTICAL);
@@ -148,25 +151,44 @@ public class MainActivity extends Activity {
         download.setOnClickListener(v->{int pos=quality.getSelectedItemPosition();if(pos>=0&&pos<shown.size())download(shown.get(pos));});
         downloadsPanel=new DownloadsPanel(this);root.addView(downloadsPanel,new LinearLayout.LayoutParams(-1,0,1));
         downloadsPanel.setVisibility(View.GONE);
+        searchPanel=new ReverseSearchPanel(this,this::open);root.addView(searchPanel,new LinearLayout.LayoutParams(-1,0,1));searchPanel.setVisibility(View.GONE);
         refreshSources();
         configureBrowser();
         imageHold=new ImageHold(web,this::downloadImage);
         updater=new Updater(this,update);
-        String shared=getIntent().getStringExtra(Intent.EXTRA_TEXT);
-        if(shared!=null)open(shared);
+        handleSharedIntent(getIntent());
         updater.check(false);
     }
 
-    private void showDownloads(boolean show){
-        showingDownloads=show;if(show&&imageHold!=null)imageHold.cancel();
-        browserPanel.setVisibility(show?View.GONE:View.VISIBLE);
-        downloadsPanel.setVisibility(show?View.VISIBLE:View.GONE);
-        browserTab.setBackground(round(show?PANEL:BLUE,12));downloadsTab.setBackground(round(show?BLUE:PANEL,12));
-        browserTab.setSelected(!show);downloadsTab.setSelected(show);
-        if(show){
-            ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
-            address.clearFocus();if(active)downloadsPanel.start();
-        }else downloadsPanel.stop();
+    private void showDownloads(boolean show){showPanel(show?1:0);}
+    private void showPanel(int tab){
+        showingDownloads=tab==1;showingSearch=tab==2;
+        if(tab!=0&&imageHold!=null)imageHold.cancel();
+        browserPanel.setVisibility(tab==0?View.VISIBLE:View.GONE);
+        downloadsPanel.setVisibility(showingDownloads?View.VISIBLE:View.GONE);
+        searchPanel.setVisibility(showingSearch?View.VISIBLE:View.GONE);searchPanel.panelVisible(showingSearch);
+        browserTab.setBackground(round(tab==0?BLUE:PANEL,12));downloadsTab.setBackground(round(showingDownloads?BLUE:PANEL,12));searchTab.setBackground(round(showingSearch?BLUE:PANEL,12));
+        browserTab.setSelected(tab==0);downloadsTab.setSelected(showingDownloads);searchTab.setSelected(showingSearch);
+        if(tab!=0){
+            ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);address.clearFocus();
+        }
+        if(showingDownloads&&active)downloadsPanel.start();else downloadsPanel.stop();
+    }
+    private void handleSharedIntent(Intent intent){
+        if(intent==null||!Intent.ACTION_SEND.equals(intent.getAction()))return;
+        String mime=intent.getType();
+        if(mime!=null&&mime.startsWith("image/")){
+            Uri uri=null;try{uri=Build.VERSION.SDK_INT>=33?intent.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class):intent.getParcelableExtra(Intent.EXTRA_STREAM);}catch(Exception ignored){}
+            if(uri==null&&intent.getClipData()!=null&&intent.getClipData().getItemCount()>0)uri=intent.getClipData().getItemAt(0).getUri();
+            if(uri!=null){showPanel(2);searchPanel.importImage(uri);}
+        }else{String shared=intent.getStringExtra(Intent.EXTRA_TEXT);if(shared!=null)open(shared);}
+    }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);handleSharedIntent(intent);}
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==ReverseSearchPanel.PICK_PHOTO&&resultCode==RESULT_OK&&data!=null&&data.getData()!=null){
+            showPanel(2);searchPanel.importImage(data.getData());
+        }
     }
 
     private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -223,7 +245,7 @@ public class MainActivity extends Activity {
     private void open(String text){
         String url=UrlInput.normalize(text);
         if(url==null||!isHttps(url)){toast("Introdu un domeniu sau link valid.");return;}
-        if(showingDownloads)showDownloads(false);
+        if(showingDownloads||showingSearch)showDownloads(false);
         fallbackPage=null;address.setText(url);
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
         address.clearFocus();web.loadUrl(url);
@@ -269,7 +291,7 @@ public class MainActivity extends Activity {
     private final Runnable scan=new Runnable(){
         @Override public void run(){
             if(!active)return;
-            if(showingDownloads){handler.postDelayed(this,2500);return;}
+            if(showingDownloads||showingSearch){handler.postDelayed(this,2500);return;}
             long gen=generation;
             web.evaluateJavascript("(function(){return Array.from(document.querySelectorAll('video')).map(v=>({url:v.currentSrc||v.src,w:v.videoWidth,h:v.videoHeight}));})()",result->{
                 if(gen!=generation||result==null)return;
@@ -372,7 +394,7 @@ public class MainActivity extends Activity {
             .setPositiveButton("Copiază",(d,w)->{journal.copy(this,report);toast("Log copiat.");}).setNegativeButton("Închide",null).show();
     }
     private void downloadImage(ImageSource.Candidate image){
-        if(!active||showingDownloads||!ImageSource.valid(image.url))return;
+        if(!active||showingDownloads||showingSearch||!ImageSource.valid(image.url))return;
         try{
             String path=Uri.parse(image.url).getPath();String ext="";
             if(path!=null&&path.lastIndexOf('.')>path.lastIndexOf('/'))ext=path.substring(path.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
@@ -395,8 +417,8 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){super.onResume();active=true;handler.removeCallbacks(scan);scan.run();if(updater!=null)updater.resume();if(showingDownloads&&downloadsPanel!=null)downloadsPanel.start();}
     @Override protected void onPause(){CookieManager.getInstance().flush();active=false;if(imageHold!=null)imageHold.cancel();handler.removeCallbacks(scan);if(updater!=null)updater.pause();if(downloadsPanel!=null)downloadsPanel.stop();super.onPause();}
-    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);if(imageHold!=null)imageHold.close();probes.shutdownNow();streamProbes.shutdownNow();if(downloadsPanel!=null)downloadsPanel.close();web.destroy();super.onDestroy();}
-    @Override public void onBackPressed(){if(showingDownloads)showDownloads(false);else if(web.canGoBack())web.goBack();else super.onBackPressed();}
+    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);if(imageHold!=null)imageHold.close();probes.shutdownNow();streamProbes.shutdownNow();if(downloadsPanel!=null)downloadsPanel.close();if(searchPanel!=null)searchPanel.close();web.destroy();super.onDestroy();}
+    @Override public void onBackPressed(){if(showingSearch){if(!searchPanel.back())showPanel(0);}else if(showingDownloads)showPanel(0);else if(web.canGoBack())web.goBack();else super.onBackPressed();}
     private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
 }
 
