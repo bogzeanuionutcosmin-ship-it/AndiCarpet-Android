@@ -17,7 +17,12 @@ final class TabPreviewStore {
     private static final long MAX_FILE=512*1024;
     private final File directory;
     private final ExecutorService writer=Executors.newSingleThreadExecutor();
-    private final Map<String,Entry> memory=new HashMap<>();
+    // Bound decoded previews, not tabs. Older previews can be decoded from disk
+    // when their cards become visible again; this cache never removes a tab.
+    private static final int MEMORY_PREVIEWS=24;
+    private final Map<String,Entry> memory=new LinkedHashMap<String,Entry>(MEMORY_PREVIEWS,0.75f,true){
+        @Override protected boolean removeEldestEntry(Map.Entry<String,TabPreviewStore.Entry> eldest){return size()>MEMORY_PREVIEWS;}
+    };
     private boolean closed;
     private static final class Entry{
         final String key;final Bitmap bitmap;

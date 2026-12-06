@@ -5,7 +5,7 @@ import java.util.*;
 
 /** UI-independent model of tab ordering, selection, and bookmarks. */
 final class BrowserSession {
-    static final int MAX_TABS=16,MAX_BOOKMARKS=300;
+    static final int MAX_BOOKMARKS=300;
     static final String BLANK="";
     static final class Page {
         final String id;
@@ -43,7 +43,7 @@ final class BrowserSession {
     List<Bookmark> bookmarks(){return Collections.unmodifiableList(bookmarks);}
     Page selected(){return selected;}
     Page add(String url){
-        if(pages.size()>=MAX_TABS||!(BLANK.equals(url)||safeUrl(url)))return null;
+        if(!(BLANK.equals(url)||safeUrl(url)))return null;
         Page page=new Page(UUID.randomUUID().toString(),url,"");pages.add(page);
         // Creating a tab never steals selection; only an explicit select does.
         if(selected==null)selected=page;
@@ -83,7 +83,6 @@ final class BrowserSession {
             if(p==null||p.id==null||!p.id.matches("[a-f0-9-]{36}")||!(BLANK.equals(p.url)||safeUrl(p.url))||!ids.add(p.id))continue;
             Page clean=new Page(p.id,p.url,title(p.title));pages.add(clean);
             if(clean.id.equals(active))selected=clean;
-            if(pages.size()>=MAX_TABS)break;
         }
         if(pages.isEmpty())add("");
         else if(selected==null)selected=pages.get(0);

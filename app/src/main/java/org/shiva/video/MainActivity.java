@@ -34,7 +34,8 @@ public class MainActivity extends Activity {
     private TextView currentTabTitle;
     private Button tabOverview;
     private Dialog tabDialog;
-    private LinearLayout tabGrid;
+    private GridView tabGrid;
+    private TabGridAdapter tabGridAdapter;
     private TextView tabGridTitle;
     private TabPreviewStore tabPreviews;
     private BrowserCookiePolicy cookiePolicy;
@@ -584,54 +585,58 @@ public class MainActivity extends Activity {
         add.setOnClickListener(v->newTab(""));
         ImageButton close=UiIcons.button(this,R.drawable.ic_close,"Închide grila",PANEL);
         LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(dp(44),dp(44));cp.leftMargin=dp(4);bar.addView(close,cp);close.setOnClickListener(v->dialog.dismiss());
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        tabGrid=vertical();tabGrid.setPadding(0,dp(8),0,dp(4));scroll.addView(tabGrid,new ScrollView.LayoutParams(-1,-2));
+        // The adapter creates only visible rows, even with hundreds of saved tabs.
+        tabGrid=new GridView(this);tabGrid.setNumColumns(getResources().getConfiguration().screenWidthDp>=600?3:2);
+        tabGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);tabGrid.setHorizontalSpacing(dp(8));tabGrid.setVerticalSpacing(dp(8));
+        tabGrid.setPadding(0,dp(8),0,dp(4));tabGrid.setClipToPadding(false);
+        tabGridAdapter=new TabGridAdapter();tabGrid.setAdapter(tabGridAdapter);
+        body.addView(tabGrid,new LinearLayout.LayoutParams(-1,0,1));
         dialog.setContentView(body);
-        dialog.setOnDismissListener(d->{if(tabDialog==dialog){tabDialog=null;tabGrid=null;tabGridTitle=null;}});
+        dialog.setOnDismissListener(d->{if(tabDialog==dialog){tabDialog=null;tabGrid=null;tabGridAdapter=null;tabGridTitle=null;}});
         renderTabGrid();dialog.show();
         Window win=dialog.getWindow();if(win!=null){win.setLayout(-1,-1);win.setStatusBarColor(BG);win.setNavigationBarColor(BG);}
     }
     private void renderTabGrid(){
-        if(tabGrid==null)return;
+        if(tabGridAdapter==null)return;
         List<BrowserSession.Page> pages=new ArrayList<>(browserSession.pages());
         tabGridTitle.setText("Taburi · "+pages.size());
-        tabGrid.removeAllViews();
-        int columns=getResources().getConfiguration().screenWidthDp>=600?3:2;
-        for(int i=0;i<pages.size();i+=columns){
-            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.TOP);
-            LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2);rp.bottomMargin=dp(8);tabGrid.addView(row,rp);
-            for(int col=0;col<columns;col++){
-                LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1);params.leftMargin=col==0?0:dp(8);
-                if(i+col>=pages.size()){row.addView(new View(this),params);continue;}
-                BrowserSession.Page page=pages.get(i+col);boolean selected=page==browserSession.selected();
-                LinearLayout card=vertical();card.setPadding(dp(5),dp(5),dp(5),dp(5));
-                GradientDrawable outline=round(PANEL,12);outline.setStroke(dp(selected?2:1),selected?0xff60a5fa:0xff2a384c);card.setBackground(outline);
-                row.addView(card,params);
-                LinearLayout head=new LinearLayout(this);head.setGravity(Gravity.CENTER_VERTICAL);card.addView(head,new LinearLayout.LayoutParams(-1,dp(36)));
-                TextView name=label(page.label(),12,selected?0xff93c5fd:LIGHT);name.setTypeface(null,Typeface.BOLD);name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setPadding(dp(4),0,0,0);
-                head.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-                ImageButton x=UiIcons.button(this,R.drawable.ic_close,"Închide tab "+page.label(),PANEL);x.setPadding(dp(8),dp(8),dp(8),dp(8));head.addView(x,new LinearLayout.LayoutParams(dp(36),dp(36)));
-                x.setOnClickListener(v->closePage(page));
-                FrameLayout preview=new FrameLayout(this);preview.setBackground(round(BG,8));preview.setClipToOutline(true);
-                card.addView(preview,new LinearLayout.LayoutParams(-1,dp(150)));
-                android.graphics.Bitmap thumb=tabPreviews.get(page);
-                if(thumb!=null){
-                    ImageView image=new ImageView(this);image.setImageBitmap(thumb);image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                    preview.addView(image,new FrameLayout.LayoutParams(-1,-1));
-                }else{
-                    LinearLayout placeholder=vertical();placeholder.setGravity(Gravity.CENTER);placeholder.setPadding(dp(6),0,dp(6),0);
-                    ImageView glyph=new ImageView(this);glyph.setImageResource(R.drawable.ic_browser);glyph.setAlpha(.6f);placeholder.addView(glyph,new LinearLayout.LayoutParams(dp(32),dp(32)));
-                    TextView hint=label(page.url.isEmpty()?"Tab nou":TabPreviewStore.previewable(page.url)?"Deschide pentru preview":"Previzualizare ascunsă",11,MUTED);hint.setGravity(Gravity.CENTER);placeholder.addView(hint);
-                    preview.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));
-                }
-                PageRuntime runtime=runtimes.get(page);
-                boolean pending=runtime!=null&&runtime.pendingPopupUrl!=null;
-                String host=BrowserCookiePolicy.host(pending?runtime.pendingPopupUrl:page.url);
-                TextView domain=label(host.isEmpty()?"Pagină goală":pending?"Confirmă • "+host:host,11,MUTED);domain.setSingleLine(true);domain.setEllipsize(android.text.TextUtils.TruncateAt.END);domain.setPadding(dp(4),dp(5),dp(4),dp(1));card.addView(domain);
-                View.OnClickListener select=v->{if(tabDialog!=null)tabDialog.dismiss();showPanel(0);activatePage(page,true);};
-                preview.setOnClickListener(select);name.setOnClickListener(select);domain.setOnClickListener(select);
-                preview.setContentDescription("Deschide tab "+page.label());preview.setFocusable(true);
+        tabGridAdapter.pages=pages;tabGridAdapter.notifyDataSetChanged();
+    }
+    private final class TabGridAdapter extends BaseAdapter {
+        private List<BrowserSession.Page> pages=Collections.emptyList();
+        @Override public int getCount(){return pages.size();}
+        @Override public BrowserSession.Page getItem(int position){return pages.get(position);}
+        @Override public long getItemId(int position){return position;}
+        @Override public View getView(int position,View convertView,ViewGroup parent){
+            BrowserSession.Page page=getItem(position);boolean selected=page==browserSession.selected();
+            LinearLayout card=vertical();card.setPadding(dp(5),dp(5),dp(5),dp(5));
+            GradientDrawable outline=round(PANEL,12);outline.setStroke(dp(selected?2:1),selected?0xff60a5fa:0xff2a384c);card.setBackground(outline);
+            card.setLayoutParams(new AbsListView.LayoutParams(-1,-2));
+            LinearLayout head=new LinearLayout(MainActivity.this);head.setGravity(Gravity.CENTER_VERTICAL);card.addView(head,new LinearLayout.LayoutParams(-1,dp(36)));
+            TextView name=label(page.label(),12,selected?0xff93c5fd:LIGHT);name.setTypeface(null,Typeface.BOLD);name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);name.setPadding(dp(4),0,0,0);
+            head.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+            ImageButton x=UiIcons.button(MainActivity.this,R.drawable.ic_close,"Închide tab "+page.label(),PANEL);x.setPadding(dp(8),dp(8),dp(8),dp(8));head.addView(x,new LinearLayout.LayoutParams(dp(36),dp(36)));
+            x.setOnClickListener(v->closePage(page));
+            FrameLayout preview=new FrameLayout(MainActivity.this);preview.setBackground(round(BG,8));preview.setClipToOutline(true);
+            card.addView(preview,new LinearLayout.LayoutParams(-1,dp(150)));
+            android.graphics.Bitmap thumb=tabPreviews.get(page);
+            if(thumb!=null){
+                ImageView image=new ImageView(MainActivity.this);image.setImageBitmap(thumb);image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                preview.addView(image,new FrameLayout.LayoutParams(-1,-1));
+            }else{
+                LinearLayout placeholder=vertical();placeholder.setGravity(Gravity.CENTER);placeholder.setPadding(dp(6),0,dp(6),0);
+                ImageView glyph=new ImageView(MainActivity.this);glyph.setImageResource(R.drawable.ic_browser);glyph.setAlpha(.6f);placeholder.addView(glyph,new LinearLayout.LayoutParams(dp(32),dp(32)));
+                TextView hint=label(page.url.isEmpty()?"Tab nou":TabPreviewStore.previewable(page.url)?"Deschide pentru preview":"Previzualizare ascunsă",11,MUTED);hint.setGravity(Gravity.CENTER);placeholder.addView(hint);
+                preview.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));
             }
+            PageRuntime runtime=runtimes.get(page);
+            boolean pending=runtime!=null&&runtime.pendingPopupUrl!=null;
+            String host=BrowserCookiePolicy.host(pending?runtime.pendingPopupUrl:page.url);
+            TextView domain=label(host.isEmpty()?"Pagină goală":pending?"Confirmă • "+host:host,11,MUTED);domain.setSingleLine(true);domain.setEllipsize(android.text.TextUtils.TruncateAt.END);domain.setPadding(dp(4),dp(5),dp(4),dp(1));card.addView(domain);
+            View.OnClickListener select=v->{if(tabDialog!=null)tabDialog.dismiss();showPanel(0);activatePage(page,true);};
+            preview.setOnClickListener(select);name.setOnClickListener(select);domain.setOnClickListener(select);
+            preview.setContentDescription("Deschide tab "+page.label());preview.setFocusable(true);
+            return card;
         }
     }
     private void captureCurrentPreview(){
@@ -670,7 +675,7 @@ public class MainActivity extends Activity {
     }
     private BrowserSession.Page newTab(String url){
         BrowserSession.Page p=browserSession.add(DirectFileLink.downloadUrl(url));
-        if(p==null){toast("Maximum "+BrowserSession.MAX_TABS+" taburi. Închide unul pentru a continua.");return null;}
+        if(p==null){toast("Adresa tabului nu este validă.");return null;}
         // Lazy background tab: no WebView, panel change, keyboard or playback until selected.
         renderTabs(false);saveSession(true);toast("Tab nou în fundal");
         return p;
@@ -969,7 +974,7 @@ public class MainActivity extends Activity {
                 if(page.closed||w!=page.view)return false;
                 if(!gesture||page!=current||!active||lockOverlay!=null||page.closed||showingDownloads||showingSearch||!(msg.obj instanceof WebView.WebViewTransport)){page.blockedPopups++;return false;}
                 BrowserSession.Page p=browserSession.add("");
-                if(p==null){toast("Numărul maxim de taburi a fost atins.");return false;}
+                if(p==null)return false;
                 // WebView needs a real transport for window.open/target=_blank, but it stays hidden.
                 PageRuntime child=createPageRuntime(p);
                 child.popup=true;child.popupOrigin=page.state.url;child.popupOpener=page.state;

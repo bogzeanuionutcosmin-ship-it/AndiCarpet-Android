@@ -11,6 +11,7 @@ import android.webkit.CookieManager;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.widget.Button;
+import android.widget.GridView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -36,6 +37,8 @@ public final class BrowserRuntimeTest {
     private static final String COOKIE = "shiva_runtime=fixture";
     private static final String FIRST = "Runtime first";
     private static final String SECOND = "Runtime second";
+    private static final String LAST = "Runtime beyond old limit";
+    private static final int MANY_TABS = 69;
 
     private static <T> T field(MainActivity activity, String name, Class<T> type) {
         try {
@@ -150,6 +153,10 @@ public final class BrowserRuntimeTest {
                 assertEquals(3,tabCount(a));
                 assertEquals(FIRST,s.selected().label());
                 field(a,"tabOverview",Button.class).performClick();
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(a->{
+                BrowserSession s=session(a);
                 Dialog grid=field(a,"tabDialog",Dialog.class);
                 click(grid.getWindow().getDecorView(),"Deschide tab "+SECOND);
                 assertEquals(SECOND,s.selected().label());
@@ -162,7 +169,60 @@ public final class BrowserRuntimeTest {
             assertTrue("Synthetic cookie callback",cookieReady.await(20,TimeUnit.SECONDS));
             assertTrue("Synthetic cookie accepted",cookieSet.get());
             CookieManager.getInstance().flush();
-            scenario.onActivity(a->assertTrue(CookieManager.getInstance().getCookie(FIXTURE).contains(COOKIE)));
+            scenario.onActivity(a->{
+                assertTrue(CookieManager.getInstance().getCookie(FIXTURE).contains(COOKIE));
+                BrowserSession s=session(a);
+                BrowserSession.Page selected=s.selected();
+                WebView original=web(a);
+                // Seed many inactive metadata entries, then exercise the actual plus,
+                // background link and gesture-popup paths beyond the former limit.
+                for(int i=0;i<64;i++){
+                    BrowserSession.Page page=s.add("");
+                    assertNotNull(page);assertTrue(s.rename(page,"Saved tab "+i));
+                }
+                click(a.getWindow().getDecorView(),"Deschide tab nou");
+                BrowserSession.Page late=s.pages().get(67);
+                assertTrue(s.rename(late,LAST));
+                BrowserSession.Page link=addLink(a,FIXTURE+"/late-link");
+                assertNotNull(link);
+                assertEquals(MANY_TABS,tabCount(a));
+                assertSame(selected,s.selected());assertSame(original,web(a));
+                assertFalse(field(a,"runtimes",Map.class).containsKey(link));
+                WebView popup=popup(original,true);
+                assertNotNull(popup);assertEquals(MANY_TABS+1,tabCount(a));
+                assertEquals(View.GONE,popup.getVisibility());
+                popup.getWebChromeClient().onCloseWindow(popup);
+                assertEquals(MANY_TABS,tabCount(a));assertSame(selected,s.selected());
+                field(a,"tabOverview",Button.class).performClick();
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(a->{
+                GridView grid=field(a,"tabGrid",GridView.class);
+                assertEquals(MANY_TABS,grid.getAdapter().getCount());
+                assertTrue("Overview must not inflate all saved tab cards",grid.getChildCount()<MANY_TABS);
+                grid.setSelection(67);
+                grid.smoothScrollToPosition(67);
+            });
+            // Wait for the virtualized grid to attach the late-position card.
+            AtomicBoolean lateVisible=new AtomicBoolean();
+            long until=android.os.SystemClock.elapsedRealtime()+15000;
+            while(!lateVisible.get()&&android.os.SystemClock.elapsedRealtime()<until){
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                scenario.onActivity(a->{
+                    GridView grid=field(a,"tabGrid",GridView.class);
+                    lateVisible.set(grid.getFirstVisiblePosition()<=67&&grid.getLastVisiblePosition()>=67
+                        &&find(grid,"Deschide tab "+LAST)!=null);
+                });
+                if(!lateVisible.get())Thread.sleep(100);
+            }
+            assertTrue("Late tab can be reached in the overview",lateVisible.get());
+            scenario.onActivity(a->{
+                Dialog grid=field(a,"tabDialog",Dialog.class);
+                click(grid.getWindow().getDecorView(),"Deschide tab "+LAST);
+                assertEquals(LAST,session(a).selected().label());
+                assertEquals(MANY_TABS,tabCount(a));
+                assertEquals(View.VISIBLE,web(a).getVisibility());
+            });
         }
     }
 
@@ -171,11 +231,15 @@ public final class BrowserRuntimeTest {
         try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
             scenario.onActivity(a->{
                 BrowserSession s=session(a);
-                assertEquals(3,tabCount(a));
+                assertEquals(MANY_TABS,tabCount(a));
                 assertEquals(FIRST,s.pages().get(0).label());
-                assertEquals(SECOND,s.selected().label());
+                assertEquals(SECOND,s.pages().get(1).label());
+                assertEquals(LAST,s.selected().label());
+                assertSame(s.pages().get(67),s.selected());
                 assertEquals(LINK,s.pages().get(2).url);
+                assertEquals(FIXTURE+"/late-link",s.pages().get(68).url);
                 assertFalse(field(a,"runtimes",Map.class).containsKey(s.pages().get(2)));
+                assertEquals(1,field(a,"runtimes",Map.class).size());
                 String cookie=CookieManager.getInstance().getCookie(FIXTURE);
                 assertNotNull(cookie);
                 assertTrue(cookie.contains(COOKIE));

@@ -45,10 +45,29 @@ public class BrowserSessionTest {
         assertEquals(1,s.bookmarks().size());assertEquals("New title",s.bookmarks().get(0).title);
         assertTrue(s.removeBookmark(s.bookmarks().get(0)));assertTrue(s.bookmarks().isEmpty());
     }
-    @Test public void capAndInvalidUrls(){
+    @Test public void hundredsOfTabsRemainSelectableAndRestoreWithoutTruncation(){
         BrowserSession s=new BrowserSession();
-        for(int i=1;i<BrowserSession.MAX_TABS;i++)assertNotNull(s.add("https://example.org/"+i));
-        assertNull(s.add("https://example.org/overflow"));
+        BrowserSession.Page first=s.selected();
+        for(int i=1;i<512;i++){
+            BrowserSession.Page page=s.add("https://example.org/"+i);
+            assertNotNull(page);s.rename(page,"Tab "+i);
+        }
+        assertSame(first,s.selected());assertEquals(512,s.pages().size());
+        BrowserSession.Page last=s.pages().get(511);assertTrue(s.select(last));
+        BrowserSession restored=new BrowserSession();
+        restored.restore(new ArrayList<>(s.pages()),last.id,null);
+        assertEquals(512,restored.pages().size());assertEquals(last.id,restored.selected().id);
+        for(int i=0;i<512;i++){
+            assertEquals(s.pages().get(i).id,restored.pages().get(i).id);
+            assertEquals(s.pages().get(i).url,restored.pages().get(i).url);
+            assertEquals(s.pages().get(i).title,restored.pages().get(i).title);
+        }
+        assertTrue(restored.close(restored.pages().get(400)));assertEquals(last.id,restored.selected().id);
+        assertNotNull(restored.add("https://example.org/more"));assertEquals(512,restored.pages().size());
+    }
+    @Test public void invalidUrlsRemainRejected(){
+        BrowserSession s=new BrowserSession();
+        assertNull(s.add("http://example.org/"));assertNull(s.add("javascript:alert(1)"));assertNull(s.add(null));
         assertFalse(s.bookmark("file:///data/local.txt","bad"));assertFalse(s.bookmark("https://user:pass@example.com/","bad"));
         assertFalse(s.navigate(s.selected(),"javascript:alert(1)",true));assertFalse(BrowserSession.safeUrl("http://example.org/"));
         BrowserSession clean=new BrowserSession();clean.restore(Collections.singletonList(new BrowserSession.Page("bad","https://example.com","bad")),"bad",null);

@@ -15,7 +15,7 @@ final class BrowserStorage {
             JSONObject o=new JSONObject(prefs.getString("snapshot","{}"));
             ArrayList<BrowserSession.Page> tabs=new ArrayList<>();
             JSONArray arr=o.optJSONArray("tabs");
-            if(arr!=null)for(int i=0;i<Math.min(arr.length(),BrowserSession.MAX_TABS*2);i++){
+            if(arr!=null)for(int i=0;i<arr.length();i++){
                 JSONObject p=arr.optJSONObject(i);if(p!=null)tabs.add(new BrowserSession.Page(p.optString("id"),p.optString("url"),p.optString("title")));
             }
             ArrayList<BrowserSession.Bookmark> bookmarks=new ArrayList<>();
