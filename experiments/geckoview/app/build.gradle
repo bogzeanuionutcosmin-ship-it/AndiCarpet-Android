@@ -3,7 +3,9 @@ plugins {
 }
 android {
     namespace 'org.shiva.geckoprobe'
-    compileSdk 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
     defaultConfig {
         applicationId 'org.shiva.geckoprobe'
         minSdk 29
