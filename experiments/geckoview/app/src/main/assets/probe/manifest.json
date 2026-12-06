@@ -1,0 +1,11 @@
+{
+  "manifest_version": 2,
+  "name": "SHIVA local fixture metadata probe",
+  "version": "1.0",
+  "browser_specific_settings": {"gecko": {"id": "gecko-probe@shiva.invalid"}},
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent"],
+  "content_scripts": [
+    {"matches": ["http://127.0.0.1/media"], "js": ["observe.js"],
+     "run_at": "document_end", "all_frames": false}
+  ]
+}
