@@ -34,18 +34,38 @@ jobs:
           set -euo pipefail
           test -e /dev/kvm
           sudo chmod a+rw /dev/kvm
+          # setup-android installs the emulator but does not put its directory on PATH.
+          emulator_bin="$ANDROID_HOME/emulator/emulator"
+          test -x "$emulator_bin"
+          "$emulator_bin" -version
           echo no | avdmanager create avd --force --name shiva-probe --package 'system-images;android-35;google_apis;x86_64'
-          emulator -avd shiva-probe -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          trap 'adb emu kill || true; tail -100 "$RUNNER_TEMP/emulator.log" || true' EXIT
-          timeout 300 adb wait-for-device
-          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          "$emulator_bin" -avd shiva-probe -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          cleanup() {
+            local rc=$?
+            if [[ "$rc" != 0 ]]; then
+              adb logcat -d -t 300 || true
+              tail -100 "$RUNNER_TEMP/emulator.log" || true
+            fi
+            adb emu kill || true
+            kill "$emulator_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for ((attempt=0; attempt<100; attempt++)); do
+            kill -0 "$emulator_pid" || { echo "Emulator exited before boot"; exit 1; }
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r" || true)" == 1 ]]; then
+              break
+            fi
+            sleep 3
+          done
+          [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]
           adb shell input keyevent 82
           adb install -r experiments/geckoview/app/build/outputs/apk/debug/app-debug.apk
           adb install -r experiments/geckoview/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           adb shell pm clear org.shiva.geckoprobe
           run_probe() {
             local method="$1"
-            adb shell am instrument -w -r -e class "org.shiva.geckoprobe.ProbeTest#$method" org.shiva.geckoprobe.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/$method.log"
+            timeout 240 adb shell am instrument -w -r -e class "org.shiva.geckoprobe.ProbeTest#$method" org.shiva.geckoprobe.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/$method.log"
             grep -F 'OK (1 test)' "$RUNNER_TEMP/$method.log"
           }
           run_probe testSessionIsolationAndMedia
