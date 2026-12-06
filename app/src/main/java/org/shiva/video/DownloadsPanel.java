@@ -18,6 +18,7 @@ final class DownloadsPanel extends LinearLayout {
     private static final int BG=0xff0d1421, PANEL=0xff1a2636, BLUE=0xff2563eb, LIGHT=0xffe6eefb, MUTED=0xffa5b6cb;
     private final Activity a;
     private final DownloadManager manager;
+    private final DiagnosticJournal journal;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final LinearLayout list;
@@ -29,9 +30,12 @@ final class DownloadsPanel extends LinearLayout {
         @Override public void run(){if(!running||closed)return;refresh();handler.postDelayed(this,1200);}
     };
     DownloadsPanel(Activity a){
-        super(a);this.a=a;manager=(DownloadManager)a.getSystemService(Context.DOWNLOAD_SERVICE);
+        super(a);this.a=a;manager=(DownloadManager)a.getSystemService(Context.DOWNLOAD_SERVICE);journal=new DiagnosticJournal(a);
         setOrientation(VERTICAL);setBackgroundColor(BG);setPadding(dp(12),dp(10),dp(12),dp(8));
-        TextView title=label("Descărcări",21,LIGHT);title.setTypeface(null,Typeface.BOLD);addView(title);
+        LinearLayout header=new LinearLayout(a);header.setGravity(Gravity.CENTER_VERTICAL);addView(header);
+        TextView title=label("Descărcări",21,LIGHT);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LayoutParams(0,-2,1));
+        Button errorLog=btn("Error log");header.addView(errorLog,new LayoutParams(dp(108),dp(40)));
+        errorLog.setOnClickListener(v->showLog("Error log",journal.report()));
         summary=label("Se încarcă…",12,MUTED);summary.setPadding(0,dp(6),0,dp(10));addView(summary);
         scroll=new ScrollView(a);scroll.setFillViewport(true);addView(scroll,new LayoutParams(-1,0,1));
         list=new LinearLayout(a);list.setOrientation(VERTICAL);scroll.addView(list,new ScrollView.LayoutParams(-1,-2));
@@ -46,11 +50,13 @@ final class DownloadsPanel extends LinearLayout {
         Button b=new Button(a);b.setText(t);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setTextSize(12);b.setBackground(rounded(BLUE));return b;
     }
     private static final class Item {
-        final long id,bytes,total,time;final String title;final int status,reason;
-        Item(long id,String title,int status,int reason,long bytes,long total,long time){
-            this.id=id;this.title=title;this.status=status;this.reason=reason;this.bytes=bytes;this.total=total;this.time=time;
+        final long id,bytes,total,time;final String title,url,mime;final int status,reason;
+        Item(long id,String title,String url,String mime,int status,int reason,long bytes,long total,long time){
+            this.id=id;this.title=title;this.url=url;this.mime=mime;this.status=status;this.reason=reason;this.bytes=bytes;this.total=total;this.time=time;
         }
-        String fingerprint(){return id+"|"+title+"|"+status+"|"+reason+"|"+bytes+"|"+total;}
+        String fingerprint(){return id+"|"+title+"|"+status+"|"+reason+"|"+bytes+"|"+total+"|"+mime;}
+        boolean invalidContent(){return status==DownloadManager.STATUS_SUCCESSFUL&&mime!=null&&(
+            mime.equalsIgnoreCase("text/html")||mime.equalsIgnoreCase("text/plain")||mime.equalsIgnoreCase("application/json")||mime.equalsIgnoreCase("application/xml"));}
         boolean active(){return status==DownloadManager.STATUS_RUNNING||status==DownloadManager.STATUS_PENDING||status==DownloadManager.STATUS_PAUSED;}
     }
     private void refresh(){
@@ -62,10 +68,14 @@ final class DownloadsPanel extends LinearLayout {
                     int id=c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID),title=c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE),
                         status=c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS),reason=c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON),
                         bytes=c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR),total=c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES),
-                        time=c.getColumnIndexOrThrow(DownloadManager.COLUMN_LAST_MODIFIED_TIMESTAMP);
-                    while(c.moveToNext())items.add(new Item(c.getLong(id),c.getString(title),c.getInt(status),c.getInt(reason),c.getLong(bytes),c.getLong(total),c.getLong(time)));
+                        time=c.getColumnIndexOrThrow(DownloadManager.COLUMN_LAST_MODIFIED_TIMESTAMP),
+                        url=c.getColumnIndexOrThrow(DownloadManager.COLUMN_URI),mime=c.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE);
+                    while(c.moveToNext())items.add(new Item(c.getLong(id),c.getString(title),c.getString(url),c.getString(mime),c.getInt(status),c.getInt(reason),c.getLong(bytes),c.getLong(total),c.getLong(time)));
                 }
-                items.sort((x,y)->Long.compare(y.time,x.time));
+                items.sort((x,y)->Long.compare(x.time,y.time));
+                int floor=Math.max(0,items.size()-100);
+                for(int idx=floor;idx<items.size();idx++){Item item=items.get(idx);if(item.status==DownloadManager.STATUS_FAILED)journal.failed(item.id,item.url,item.reason,item.bytes,item.total,item.time);else if(item.invalidContent())journal.invalidContent(item.id,item.url,item.mime,item.time);}
+                Collections.reverse(items);
             }catch(Exception e){failure="Lista descărcărilor nu a putut fi citită. Reîncearcă.";}
             final String error=failure;
             handler.post(()->{busy=false;if(closed||!running)return;if(error!=null){summary.setText(error);return;}render(items);});
@@ -73,20 +83,21 @@ final class DownloadsPanel extends LinearLayout {
     }
     private void render(List<Item> items){
         int active=0,done=0,failed=0;StringBuilder fingerprint=new StringBuilder();
-        for(Item i:items){if(i.active())active++;else if(i.status==DownloadManager.STATUS_SUCCESSFUL)done++;else if(i.status==DownloadManager.STATUS_FAILED)failed++;fingerprint.append(i.fingerprint()).append('\n');}
+        for(Item i:items){if(i.active())active++;else if(i.invalidContent()||i.status==DownloadManager.STATUS_FAILED)failed++;else if(i.status==DownloadManager.STATUS_SUCCESSFUL)done++;fingerprint.append(i.fingerprint()).append('\n');}
         summary.setText(active+" active • "+done+" finalizate • "+failed+" eșuate");
         String next=fingerprint.toString();
         if(next.equals(previous)&&list.getChildCount()>0)return;previous=next;
         int y=scroll.getScrollY();list.removeAllViews();
-        if(items.isEmpty()){TextView empty=label("Nicio descărcare. Pornește un video din Browser și apasă DOWNLOAD.",14,MUTED);empty.setPadding(dp(8),dp(20),dp(8),dp(20));list.addView(empty);return;}
+        if(items.isEmpty()){TextView empty=label("Nicio descărcare. Pornește un video sau ține apăsat pe o imagine timp de 2 secunde.",14,MUTED);empty.setPadding(dp(8),dp(20),dp(8),dp(20));list.addView(empty);return;}
         for(Item i:items)renderItem(i);
         scroll.post(()->scroll.scrollTo(0,y));
     }
     private void renderItem(Item i){
         LinearLayout row=new LinearLayout(a);row.setOrientation(VERTICAL);row.setPadding(dp(12),dp(12),dp(12),dp(12));row.setBackground(rounded(PANEL));
         LayoutParams rp=new LayoutParams(-1,-2);rp.bottomMargin=dp(8);list.addView(row,rp);
-        TextView name=label(i.title==null||i.title.isEmpty()?"Video":i.title,15,LIGHT);name.setTypeface(null,Typeface.BOLD);name.setMaxLines(2);row.addView(name);
-        TextView detail=label(state(i),12,i.status==DownloadManager.STATUS_FAILED?0xfffca5a5:i.status==DownloadManager.STATUS_SUCCESSFUL?0xff86efac:MUTED);
+        boolean image=(i.mime!=null&&i.mime.startsWith("image/"))||journal.kind(i.id).equals("Imagine");
+        TextView name=label(i.title==null||i.title.isEmpty()?(image?"Imagine":"Video"):i.title,15,LIGHT);name.setTypeface(null,Typeface.BOLD);name.setMaxLines(2);row.addView(name);
+        TextView detail=label(state(i),12,(i.status==DownloadManager.STATUS_FAILED||i.invalidContent())?0xfffca5a5:i.status==DownloadManager.STATUS_SUCCESSFUL?0xff86efac:MUTED);
         detail.setPadding(0,dp(6),0,dp(6));row.addView(detail);
         if(i.active()){
             ProgressBar p=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);
@@ -95,9 +106,13 @@ final class DownloadsPanel extends LinearLayout {
         }
         TextView size=label(bytes(i.bytes)+(i.total>0?" / "+bytes(i.total)+(i.active()?" · "+(int)Math.min(100,Math.max(0,i.bytes*100.0/i.total))+"%":""):""),12,MUTED);
         size.setPadding(0,dp(6),0,0);row.addView(size);
-        if(i.status==DownloadManager.STATUS_SUCCESSFUL){
-            Button open=btn("Deschide video");LayoutParams bp=new LayoutParams(-1,dp(40));bp.topMargin=dp(8);row.addView(open,bp);
-            open.setOnClickListener(v->open(i.id));
+        if(i.status==DownloadManager.STATUS_SUCCESSFUL&&!i.invalidContent()){
+            Button open=btn(image?"Deschide imagine":"Deschide video");LayoutParams bp=new LayoutParams(-1,dp(40));bp.topMargin=dp(8);row.addView(open,bp);
+            open.setOnClickListener(v->open(i.id,image));
+        }else if(i.status==DownloadManager.STATUS_FAILED||i.invalidContent()){
+            Button details=btn("Detalii eroare / Copiază");
+            LayoutParams bp=new LayoutParams(-1,dp(40));bp.topMargin=dp(8);row.addView(details,bp);
+            details.setOnClickListener(v->{if(i.invalidContent())journal.invalidContent(i.id,i.url,i.mime,i.time);else journal.failed(i.id,i.url,i.reason,i.bytes,i.total,i.time);showLog("Eroare descărcare",journal.detail(i.id));});
         }
     }
     private String state(Item i){
@@ -111,14 +126,8 @@ final class DownloadsPanel extends LinearLayout {
                     case DownloadManager.PAUSED_QUEUED_FOR_WIFI:return "Pauză • așteaptă Wi-Fi";
                     default:return "În pauză";
                 }
-            case DownloadManager.STATUS_SUCCESSFUL:return "Finalizat";
-            case DownloadManager.STATUS_FAILED:
-                switch(i.reason){
-                    case DownloadManager.ERROR_INSUFFICIENT_SPACE:return "Eșuat • spațiu insuficient";
-                    case DownloadManager.ERROR_CANNOT_RESUME:return "Eșuat • nu se poate relua";
-                    case DownloadManager.ERROR_FILE_ERROR:return "Eșuat • eroare de fișier";
-                    default:return "Eșuat • cod "+i.reason;
-                }
+            case DownloadManager.STATUS_SUCCESSFUL:return i.invalidContent()?"Eșuat • conținut non-media primit":"Finalizat";
+            case DownloadManager.STATUS_FAILED:return DownloadError.describe(i.reason);
             default:return "Necunoscut";
         }
     }
@@ -129,14 +138,20 @@ final class DownloadsPanel extends LinearLayout {
         while(v>=1024&&k<units.length-1){v/=1024;k++;}
         return String.format(Locale.ROOT,"%.1f %s",v,units[k]);
     }
-    private void open(long id){
+    private void showLog(String title,String report){
+        new AlertDialog.Builder(a).setTitle(title).setMessage(report).setPositiveButton("Copiază",(d,w)->{
+            journal.copy(a,report);Toast.makeText(a,"Log copiat.",Toast.LENGTH_SHORT).show();
+        }).setNegativeButton("Închide",null).show();
+    }
+    private void open(long id,boolean image){
         try{
             Uri uri=manager.getUriForDownloadedFile(id);
             if(uri==null)throw new IllegalStateException();
             String mime=manager.getMimeTypeForDownloadedFile(id);
-            if(mime==null||!mime.startsWith("video/"))mime="video/*";
+            if(mime==null||(!mime.startsWith("video/")&&!mime.startsWith("image/")))mime=image?"image/*":"video/*";
             Intent i=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            a.startActivity(Intent.createChooser(i,"Deschide video"));
+            a.startActivity(Intent.createChooser(i,image?"Deschide imagine":"Deschide video"));
         }catch(Exception e){Toast.makeText(a,"Fișierul nu mai este disponibil sau nu există un player compatibil.",Toast.LENGTH_LONG).show();}
     }
 }
+

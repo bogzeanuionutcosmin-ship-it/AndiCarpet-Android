@@ -33,6 +33,9 @@ public class MainActivity extends Activity {
     private ProgressBar progress;
     private ArrayAdapter<String> adapter;
     private Updater updater;
+    private DiagnosticJournal journal;
+    private ImageHold imageHold;
+    private final Set<String> observedStreams=ConcurrentHashMap.newKeySet();
     private final Map<String,Source> sources=new LinkedHashMap<>();
     private final List<Source> shown=new ArrayList<>();
     private final Handler handler=new Handler(Looper.getMainLooper());
@@ -58,6 +61,7 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        journal=new DiagnosticJournal(this);
         settings=getSharedPreferences("browser_settings",MODE_PRIVATE);
         adBlockEnabled=settings.getBoolean("adblock",true);
         getWindow().setStatusBarColor(BG);
@@ -113,7 +117,10 @@ public class MainActivity extends Activity {
         web=new WebView(this);web.setBackgroundColor(BG);browserPanel.addView(web,new LinearLayout.LayoutParams(-1,0,1));
 
         LinearLayout bottom=vertical();bottom.setBackgroundColor(PANEL);bottom.setPadding(dp(12),dp(10),dp(12),dp(10));browserPanel.addView(bottom);
-        status=label("Pornește un videoclip pentru detectare",12,MUTED);bottom.addView(status);
+        LinearLayout statusRow=new LinearLayout(this);statusRow.setGravity(Gravity.CENTER_VERTICAL);bottom.addView(statusRow);
+        status=label("Pornește un videoclip pentru detectare",12,MUTED);statusRow.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+        Button diagnostic=button("Diagnostic",BG);statusRow.addView(diagnostic,new LinearLayout.LayoutParams(dp(93),dp(34)));
+        diagnostic.setOnClickListener(v->diagnosePage());
         LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);bottom.addView(actions);
         LinearLayout select=vertical();select.setPadding(0,dp(6),dp(8),0);actions.addView(select,new LinearLayout.LayoutParams(0,-2,1));
         TextView resolutionTitle=label("REZOLUȚIE / SURSĂ",10,MUTED);select.addView(resolutionTitle);
@@ -135,6 +142,7 @@ public class MainActivity extends Activity {
         downloadsPanel.setVisibility(View.GONE);
         refreshSources();
         configureBrowser();
+        imageHold=new ImageHold(web,this::downloadImage);
         updater=new Updater(this,update);
         String shared=getIntent().getStringExtra(Intent.EXTRA_TEXT);
         if(shared!=null)open(shared);
@@ -142,7 +150,7 @@ public class MainActivity extends Activity {
     }
 
     private void showDownloads(boolean show){
-        showingDownloads=show;
+        showingDownloads=show;if(show&&imageHold!=null)imageHold.cancel();
         browserPanel.setVisibility(show?View.GONE:View.VISIBLE);
         downloadsPanel.setVisibility(show?View.VISIBLE:View.GONE);
         browserTab.setBackground(round(show?PANEL:BLUE,12));downloadsTab.setBackground(round(show?BLUE:PANEL,12));
@@ -181,18 +189,21 @@ public class MainActivity extends Activity {
                 return true;
             }
             @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap icon){
-                generation++;sources.clear();probed.clear();selectedUrl=null;followBest=true;refreshSources();
+                generation++;sources.clear();probed.clear();observedStreams.clear();selectedUrl=null;followBest=true;refreshSources();
                 if(isHttps(url)){address.setText(url);detect(url,null,0,0,generation);}
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest req){
                 Uri requestUrl=req.getUrl();
                 if(AdBlockRules.blocks(requestUrl.getHost(),adBlockEnabled,req.isForMainFrame()))
                     return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));
-                if("GET".equals(req.getMethod()))detect(requestUrl.toString(),null,0,0,generation);
+                if("GET".equals(req.getMethod())){
+                    observeStream(requestUrl.toString(),null);
+                    detect(requestUrl.toString(),null,0,0,generation);
+                }
                 return null;
             }
         });
-        web.setDownloadListener((u,a,c,m,l)->detect(u,m,0,0,generation));
+        web.setDownloadListener((u,a,c,m,l)->{observeStream(u,m);detect(u,m,0,0,generation);});
     }
 
     private void open(String text){
@@ -251,6 +262,7 @@ public class MainActivity extends Activity {
                 if(gen!=generation||result==null)return;
                 try{JSONArray videos=new JSONArray(result);for(int i=0;i<videos.length();i++){
                     JSONObject v=videos.getJSONObject(i);
+                    observeStream(v.optString("url"),null);
                     detect(v.optString("url"),"video/mp4",v.optInt("w"),v.optInt("h"),gen);
                 }}catch(Exception ignored){}
             });
@@ -284,15 +296,58 @@ public class MainActivity extends Activity {
             r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             r.addRequestHeader("User-Agent",web.getSettings().getUserAgentString());
             String cookies=CookieManager.getInstance().getCookie(source.url);if(cookies!=null)r.addRequestHeader("Cookie",cookies);
-            ((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+            long id=((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+            journal.attempt(id,"Video",source.url,web.getUrl(),source.w,source.h);
             download.setText("Downloading…");status.setText("Descărcare pornită • Downloads");
             handler.postDelayed(()->{if(!isDestroyed()){download.setText("↓ DOWNLOAD");}},2800);
-        }catch(Exception e){toast("Descărcarea nu a putut fi pornită.");}
+        }catch(Exception e){journal.event("Video",source.url,"Pornirea descărcării a eșuat: "+e.getClass().getSimpleName(),"Verifică linkul și stocarea, apoi încearcă din nou.");toast("Descărcarea nu a putut fi pornită. Vezi Error log.");}
+    }
+    private void observeStream(String url,String mime){
+        if(url==null||url.isEmpty())return;
+        if(url.startsWith("blob:")){observedStreams.add("Blob / MediaSource");return;}
+        if(!isHttps(url))return;
+        String p=Uri.parse(url).getPath();if(p==null)return;p=p.toLowerCase(Locale.ROOT);
+        String m=mime==null?"":mime.toLowerCase(Locale.ROOT);
+        if(p.endsWith(".m3u8")||m.contains("mpegurl"))observedStreams.add("HLS / M3U8");
+        else if(p.endsWith(".mpd")||m.contains("dash+xml"))observedStreams.add("DASH / MPD");
+        else if(p.endsWith(".m4s")||p.endsWith(".ts"))observedStreams.add("Flux video fragmentat");
+    }
+    private void diagnosePage(){
+        String details=sources.isEmpty()?"Nu există o sursă video directă detectată.":"Surse video directe detectate: "+sources.size();
+        if(!observedStreams.isEmpty())details+="\nFormate observate: "+String.join(", ",new TreeSet<>(observedStreams))+".";
+        if(sources.isEmpty())journal.event("Diagnostic video",web.getUrl(),details,
+            observedStreams.isEmpty()?"Pornește videoclipul și reîncarcă pagina dacă este necesar. Verifică dacă AdBlock interferează.":"Aceste fluxuri nu sunt încă acceptate pentru descărcare directă. Este necesar suportul corespunzător pentru stream.");
+        String report=details+"\n\n"+journal.report();
+        new AlertDialog.Builder(this).setTitle("Diagnostic / Error log").setMessage(report)
+            .setPositiveButton("Copiază",(d,w)->{journal.copy(this,report);toast("Log copiat.");}).setNegativeButton("Închide",null).show();
+    }
+    private void downloadImage(ImageSource.Candidate image){
+        if(!active||showingDownloads||!ImageSource.valid(image.url))return;
+        try{
+            String path=Uri.parse(image.url).getPath();String ext="";
+            if(path!=null&&path.lastIndexOf('.')>path.lastIndexOf('/'))ext=path.substring(path.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
+            String mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+            if(mime!=null&&!mime.startsWith("image/"))mime=null;
+            if(mime==null)ext="img";
+            String name=URLUtil.guessFileName(image.url,null,mime).replaceAll("[^a-zA-Z0-9._-]","_");
+            if(name.length()>100)name=name.substring(0,100);
+            if(mime==null||!name.toLowerCase(Locale.ROOT).endsWith("."+ext))name="imagine."+ext;
+            DownloadManager.Request r=new DownloadManager.Request(Uri.parse(image.url));
+            r.setTitle(name);
+            r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,System.currentTimeMillis()+"_"+name);
+            r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            r.addRequestHeader("User-Agent",web.getSettings().getUserAgentString());
+            String cookies=CookieManager.getInstance().getCookie(image.url);if(cookies!=null&&!cookies.isEmpty())r.addRequestHeader("Cookie",cookies);
+            long id=((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+            journal.attempt(id,"Imagine",image.url,web.getUrl(),0,0);
+            toast(image.kind.contains("original")?"Imagine: sursă originală indicată de pagină.":image.kind.equals("variante")?"Imagine: cea mai mare variantă declarată.":"Imagine: sursa disponibilă (originalul neconfirmat).");
+        }catch(Exception e){journal.event("Imagine",image.url,"Pornirea descărcării a eșuat: "+e.getClass().getSimpleName(),"Reîncarcă pagina și încearcă din nou.");toast("Imaginea nu a putut fi descărcată. Vezi Error log.");}
     }
     @Override protected void onResume(){super.onResume();active=true;handler.removeCallbacks(scan);scan.run();if(updater!=null)updater.resume();if(showingDownloads&&downloadsPanel!=null)downloadsPanel.start();}
-    @Override protected void onPause(){active=false;handler.removeCallbacks(scan);if(updater!=null)updater.pause();if(downloadsPanel!=null)downloadsPanel.stop();super.onPause();}
-    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);probes.shutdownNow();if(downloadsPanel!=null)downloadsPanel.close();web.destroy();super.onDestroy();}
+    @Override protected void onPause(){active=false;if(imageHold!=null)imageHold.cancel();handler.removeCallbacks(scan);if(updater!=null)updater.pause();if(downloadsPanel!=null)downloadsPanel.stop();super.onPause();}
+    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);if(imageHold!=null)imageHold.close();probes.shutdownNow();if(downloadsPanel!=null)downloadsPanel.close();web.destroy();super.onDestroy();}
     @Override public void onBackPressed(){if(showingDownloads)showDownloads(false);else if(web.canGoBack())web.goBack();else super.onBackPressed();}
     private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
 }
+
 

@@ -7,6 +7,11 @@ HTTPS browser with a separate Downloads tab, persistent AdBlock switch, direct d
 - The Downloads tab reads Android DownloadManager status and shows active/waiting/paused/completed/failed items, known bytes and progress, and opens completed videos. Android may remove entries from its history when files are deleted. Existing files in shared Downloads are not deleted by this feature.
 - AdBlock is enabled by default and persisted across launches. The user can disable it and the current page is refreshed. It blocks a curated list of known advertising/tracking domains on subresource requests; not all ads (especially first-party or embedded video ads) are blocked.
 
+## Error log and image downloads
+- In Downloads, Error log and per-failure details give the exact DownloadManager reason/status code, transferred bytes, timestamp, source domain and suggested checks. Reports are stored locally (last 100 events) and can be copied. Full URLs, query strings, cookies and credentials are intentionally excluded. Failed records are collected when the Downloads tab is opened/refreshed. Diagnostic on the browser screen reports missing direct sources and observed HLS/DASH/blob/segmented formats; these remain unsupported for direct download.
+- Hold an image for two seconds without moving. SHIVA selects an explicitly exposed original URL, direct full-image link, or highest declared srcset variant; otherwise it uses the visible image source and states original resolution is unconfirmed. Image bytes are downloaded without resizing, to Downloads. If a site exposes only a thumbnail, hides the source in a cross-origin frame, uses a blob or restricts access, the original cannot be guaranteed. The Downloads tab opens image files as images.
+- Error reasons are diagnostic evidence, not proof of a server's internal cause. No diagnostic data is sent automatically.
+
 ## Play Protect report and remediation
 The personal test APK (shiva-personal-1009) was blocked by Play Protect. Do not install it or disable Play Protect. The exact detection reason is unknown. The publicly exposed test signing identity has been withdrawn; no builds use it. The app no longer requests REQUEST_INSTALL_PACKAGES or contains an internal APK installer/provider. The Update button checks the official GitHub release feed and opens its exact download link in the user's browser. Android handles all installation and signature verification. Do not attempt to circumvent a Play Protect classification; if an appropriately signed revised APK is still incorrectly blocked, use Google's official developer appeal process.
 
@@ -17,4 +22,5 @@ A new private-key version may require one clean installation because earlier pre
 
 ## Limitations
 Real dimensions where available. Sources can represent different videos. HLS, DASH, fragmented audio/video merging, conversion and frame-by-frame playback remain unimplemented. DRM is not supported. Download only authorized content.
+
 
