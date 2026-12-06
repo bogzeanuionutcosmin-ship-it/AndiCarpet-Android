@@ -65,4 +65,34 @@ public class NavigationGuardTest {
         assertFalse(NavigationGuard.sameSite("https://foo.co.uk/a","https://bar.co.uk/a"));
         assertFalse(NavigationGuard.sameSite("https://example.com","https://example.com.evil.com"));
     }
+    @Test public void explicitlyApprovedChainFollowsOnlyBoundedServerGetRedirects(){
+        NavigationGuard g=new NavigationGuard(A);g.begin(A,false);
+        assertFalse(g.followRedirect("https://files.example/a",true,true,1000));
+        assertTrue(g.startRedirectChain(A,1000));
+        String next="https://files.example/a";
+        assertTrue(g.followRedirect(next,true,true,1100));
+        assertTrue(g.acceptStarted(next));
+        assertFalse(g.followRedirect("https://other.example/x",false,true,1200));
+        assertFalse(g.followRedirect("https://other.example/x",true,true,1300));
+        g.begin(A,false);assertTrue(g.startRedirectChain(A,2000));
+        assertFalse(g.followRedirect("https://accounts.google.com/signin",true,true,2100));
+        g.begin(A,false);assertTrue(g.startRedirectChain(A,3000));
+        assertFalse(g.followRedirect("https://127.0.0.1/x",true,true,3100));
+        g.begin(A,false);assertTrue(g.startRedirectChain(A,4000));
+        assertFalse(g.followRedirect("https://doubleclick.net/banner",true,true,4100));
+        g.begin(A,false);assertTrue(g.startRedirectChain(A,5000));
+        assertFalse(g.followRedirect("https://other.example/a",true,false,5100));
+        g.begin(A,false);assertTrue(g.startRedirectChain(A,6000));
+        assertFalse(g.followRedirect("https://other.example/a",true,true,66001));
+    }
+    @Test public void chainRejectsLoopsAndStopsAfterEightHopsOrFinishedPage(){
+        NavigationGuard g=new NavigationGuard(A);g.begin(A,false);assertTrue(g.startRedirectChain(A,100));
+        for(int i=1;i<=8;i++)assertTrue(g.followRedirect("https://file"+i+".example/video",true,true,200+i));
+        assertFalse(g.followRedirect("https://file9.example/video",true,true,300));
+        g.begin(A,false);assertTrue(g.startRedirectChain(A,1000));
+        assertTrue(g.followRedirect("https://other.example/x",true,true,1100));
+        assertFalse(g.followRedirect(A,true,true,1200));
+        g.begin(A,false);assertTrue(g.startRedirectChain(A,2000));g.finished(A);
+        assertFalse(g.followRedirect("https://other.example/x",true,true,2100));
+    }
 }

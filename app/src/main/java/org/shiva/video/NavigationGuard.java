@@ -2,6 +2,8 @@ package org.shiva.video;
 
 import java.net.URI;
 import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -13,6 +15,10 @@ final class NavigationGuard {
     private boolean loading, recovering;
     private long lastTap=-1;
     private static final long TAP_WINDOW_MS=2500;
+    private static final long CHAIN_WINDOW_MS=60000;
+    private static final int MAX_CHAIN_HOPS=8;
+    private long chainStarted=-1;
+    private final Set<String> chainVisited=new HashSet<>();
 
     NavigationGuard(String initial) { approved=initial; }
     String approved(){ return approved; }
@@ -54,7 +60,30 @@ final class NavigationGuard {
         // None of those grants an unknown domain automatic navigation permission.
         return intentional||(redirect&&loading)?Decision.USER_LINK:Decision.BLOCK;
     }
+    /** A one-shot, user-authorized chain of HTTPS server redirects only. */
+    static boolean chainTarget(String url){
+        if(!BrowserSession.safeUrl(url)||BrowserAuthentication.sensitive(url))return false;
+        URI u=URI.create(url);String h=host(url);
+        return (u.getPort()==-1||u.getPort()==443)&&h.contains(".")&&!h.matches("[0-9.]+")&&
+            !h.contains(":")&&!h.endsWith(".local")&&!h.endsWith(".localhost")&&!h.endsWith(".internal")&&
+            !AdBlockRules.blocksNavigation(h);
+    }
+    boolean startRedirectChain(String url,long now){
+        stopRedirectChain();
+        if(!loading||!Objects.equals(approved,url)||!chainTarget(url))return false;
+        chainStarted=now;chainVisited.add(withoutFragment(url));return true;
+    }
+    boolean followRedirect(String url,boolean redirect,boolean get,long now){
+        if(chainStarted<0)return false;
+        if(!loading||now<chainStarted||now-chainStarted>CHAIN_WINDOW_MS||!redirect||!get||
+                !chainTarget(url)||chainVisited.size()>MAX_CHAIN_HOPS||!chainVisited.add(withoutFragment(url))){
+            stopRedirectChain();return false;
+        }
+        approved=url;clearTap();return true;
+    }
+    private void stopRedirectChain(){chainStarted=-1;chainVisited.clear();}
     void begin(String url,boolean remember){
+        stopRedirectChain();
         if(!BrowserSession.safeUrl(url))return;
         if(remember&&BrowserSession.safeUrl(approved)&&!Objects.equals(approved,url)){
             if(!Objects.equals(previous.peekLast(),approved))previous.addLast(approved);
@@ -83,8 +112,8 @@ final class NavigationGuard {
         }
         approved=url;
     }
-    void finished(String url){if(Objects.equals(url,approved)){loading=false;recovering=false;}}
-    void sync(String url){approved=url;loading=false;recovering=false;previous.clear();clearTap();}
+    void finished(String url){if(Objects.equals(url,approved)){loading=false;recovering=false;stopRedirectChain();}}
+    void sync(String url){approved=url;loading=false;recovering=false;previous.clear();clearTap();stopRedirectChain();}
     String back(){
         while(!previous.isEmpty()){
             String url=previous.removeLast();
@@ -95,6 +124,6 @@ final class NavigationGuard {
     /** One recovery per interrupted load prevents an endless redirect/reload loop. */
     String recover(){
         if(recovering||!BrowserSession.safeUrl(approved))return null;
-        recovering=true;loading=true;return approved;
+        recovering=true;loading=true;stopRedirectChain();return approved;
     }
 }

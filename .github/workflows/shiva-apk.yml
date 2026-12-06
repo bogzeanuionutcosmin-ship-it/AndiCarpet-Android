@@ -4,6 +4,12 @@ on:
     branches: [main]
     paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-page-translation.cjs']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a validated, privately signed APK"
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -49,6 +55,7 @@ jobs:
       - name: Test and compile
         run: gradle --no-daemon :app:testDebugUnitTest --stacktrace
       - name: Build privately signed APK
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
         id: stable
         env:
           SHIVA_SIGNING_MASTER: ${{ secrets.SHIVA_SIGNING_MASTER }}
