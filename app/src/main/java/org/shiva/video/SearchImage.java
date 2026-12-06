@@ -8,6 +8,7 @@ import java.util.UUID;
 
 /** ImageDecoder interprets EXIF orientation. Both copies are metadata-free JPEGs. */
 final class SearchImage {
+    static final String DIR="reverse-search";
     final String token;
     final File dir,original,mirror;
     final int width,height;
@@ -26,7 +27,7 @@ final class SearchImage {
                 decoder.setTargetSize(d[0],d[1]);decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
             });
             String token=UUID.randomUUID().toString();
-            File dir=new File(new File(c.getCacheDir(),SearchImageProvider.DIR),token);
+            File dir=new File(new File(c.getCacheDir(),DIR),token);
             if(!dir.mkdirs())throw new IOException("Cannot create image cache");
             result=new SearchImage(token,dir,bitmap.getWidth(),bitmap.getHeight());
             write(bitmap,result.original);
@@ -46,14 +47,31 @@ final class SearchImage {
         }
     }
     File file(ReverseSearchPlan.Variant v){return v==ReverseSearchPlan.Variant.MIRROR?mirror:original;}
-    Uri uri(Context c,ReverseSearchPlan.Variant v){return SearchImageProvider.uri(c,token,file(v).getName());}
+    byte[] uploadBytes(ReverseSearchPlan.Variant variant)throws IOException{
+        Bitmap bmp=BitmapFactory.decodeFile(file(variant).getAbsolutePath());
+        if(bmp==null)throw new IOException("Image unavailable");
+        try{
+            for(int pass=0;pass<6;pass++){
+                for(int quality=90;quality>=50;quality-=10){
+                    ByteArrayOutputStream out=new ByteArrayOutputStream();
+                    if(!bmp.compress(Bitmap.CompressFormat.JPEG,quality,out))throw new IOException("Image encode failed");
+                    if(out.size()<=490000)return out.toByteArray();
+                }
+                int w=Math.max(1,bmp.getWidth()*3/4),h=Math.max(1,bmp.getHeight()*3/4);
+                Bitmap smaller=Bitmap.createScaledBitmap(bmp,w,h,true);
+                if(smaller==bmp)throw new IOException("Image too large");
+                bmp.recycle();bmp=smaller;
+            }
+            throw new IOException("Image too large");
+        }finally{bmp.recycle();}
+    }
     Bitmap preview(ReverseSearchPlan.Variant v){
         BitmapFactory.Options opts=new BitmapFactory.Options();opts.inSampleSize=Math.max(1,Math.max(width,height)/384);
         return BitmapFactory.decodeFile(file(v).getAbsolutePath(),opts);
     }
     void close(){original.delete();mirror.delete();dir.delete();}
     static void cleanOld(Context c){
-        File root=new File(c.getCacheDir(),SearchImageProvider.DIR);File[] folders=root.listFiles();if(folders==null)return;
+        File root=new File(c.getCacheDir(),DIR);File[] folders=root.listFiles();if(folders==null)return;
         long before=System.currentTimeMillis()-12*60*60*1000L;
         for(File f:folders)if(f.isDirectory()&&f.getName().matches("[a-f0-9-]{36}")&&f.lastModified()<before){
             new File(f,"original.jpg").delete();new File(f,"mirror.jpg").delete();f.delete();

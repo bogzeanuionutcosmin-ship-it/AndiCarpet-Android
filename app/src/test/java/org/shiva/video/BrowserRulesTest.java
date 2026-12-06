@@ -21,5 +21,7 @@ public class BrowserRulesTest {
         assertFalse(AdBlockRules.blocks("doubleclick.net",false,false));
         assertFalse(AdBlockRules.blocks("doubleclick.net",true,true));
         assertFalse(AdBlockRules.blocks("video.example.com",true,false));
+        assertFalse(AdBlockRules.blocks("www.youtube.com",true,false));
+        assertFalse(AdBlockRules.blocks("rr1.googlevideo.com",true,false));
     }
 }

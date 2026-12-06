@@ -5,7 +5,7 @@ import java.util.Locale;
 final class AdBlockRules {
     private static final String[] HOSTS={
         "doubleclick.net","googlesyndication.com","googleadservices.com","adservice.google.com",
-        "2mdn.net","adnxs.com","adsrvr.org","adform.net","advertising.com","ads.yahoo.com",
+        "2mdn.net","googleadsserving.cn","doubleclick.com","adnxs.com","adsrvr.org","adform.net","advertising.com","ads.yahoo.com",
         "criteo.com","criteo.net","taboola.com","outbrain.com","amazon-adsystem.com",
         "pubmatic.com","rubiconproject.com","openx.net","smartadserver.com","contextweb.com",
         "casalemedia.com","bidswitch.net","sharethrough.com","adroll.com","media.net",

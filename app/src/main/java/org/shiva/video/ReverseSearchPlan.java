@@ -3,25 +3,11 @@ package org.shiva.video;
 import java.net.URI;
 import java.util.*;
 
-/** Public image-search entry points, not private or undocumented upload APIs. */
 final class ReverseSearchPlan {
     enum Engine {
-        GOOGLE("Google Lens","https://www.google.com/", "google.com","www.google.com","images.google.com","lens.google.com","www.google.ro","google.ro"),
-        BING("Bing Visual Search","https://www.bing.com/images", "bing.com","www.bing.com"),
-        TINEYE("TinEye","https://tineye.com/", "tineye.com","www.tineye.com"),
-        YANDEX("Yandex Images","https://yandex.com/images/", "yandex.com","www.yandex.com");
-        final String label,entry;
-        final Set<String> hosts;
-        Engine(String label,String entry,String... hosts){
-            this.label=label;this.entry=entry;this.hosts=new HashSet<>(Arrays.asList(hosts));
-        }
-        boolean accepts(String url){
-            try{
-                URI u=URI.create(url);
-                return "https".equalsIgnoreCase(u.getScheme())&&u.getUserInfo()==null&&u.getHost()!=null&&
-                    (u.getPort()==-1||u.getPort()==443)&&hosts.contains(u.getHost().toLowerCase(Locale.ROOT));
-            }catch(Exception e){return false;}
-        }
+        GOOGLE("Google Lens","google_lens"), BING("Bing","bing_reverse_image");
+        final String label,id;
+        Engine(String label,String id){this.label=label;this.id=id;}
     }
     enum Variant {
         ORIGINAL("Originală"), MIRROR("Oglindită");
@@ -35,14 +21,28 @@ final class ReverseSearchPlan {
     }
     static List<Step> all(){
         List<Step> steps=new ArrayList<>();
-        for(Engine engine:Engine.values())for(Variant variant:Variant.values())steps.add(new Step(engine,variant));
+        for(Variant variant:Variant.values())for(Engine engine:Engine.values())steps.add(new Step(engine,variant));
         return Collections.unmodifiableList(steps);
     }
-    static String desktopAgent(String normal){
-        java.util.regex.Matcher m=java.util.regex.Pattern.compile("Chrome/([0-9.]+)").matcher(normal==null?"":normal);
-        // Keep the installed Chromium version rather than inventing a new browser version.
-        if(!m.find())return normal;
-        return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/"+m.group(1)+" Safari/537.36";
+    static String publicLink(String raw){
+        try {
+            URI u=URI.create(raw.trim());String h=u.getHost();
+            if(h==null||u.getUserInfo()!=null||!"https".equalsIgnoreCase(u.getScheme())||
+                (u.getPort()!=-1&&u.getPort()!=443)||!h.contains(".")||h.matches("[0-9.]+")||
+                h.endsWith(".local")||h.endsWith(".localhost")||h.endsWith(".internal"))return null;
+            // Do not present search-provider navigation as a matching image result.
+            h=h.toLowerCase(Locale.ROOT);
+            if(h.equals("serpapi.com")||h.endsWith(".serpapi.com")||h.equals("lens.google.com")||
+                h.equals("google.com")||h.equals("www.google.com")||h.equals("bing.com")||h.endsWith(".bing.com"))return null;
+            String ascii=u.toASCIIString();int hash=ascii.indexOf('#');return hash<0?ascii:ascii.substring(0,hash);
+        }catch(Exception e){return null;}
+    }
+    static String resultKey(String url){
+        // Remove fragments already removed by publicLink; keep query data intact.
+        // Case-fold only the host, never case-sensitive paths.
+        URI u=URI.create(url);
+        return u.getHost().toLowerCase(Locale.ROOT)+(u.getRawPath()==null||u.getRawPath().isEmpty()?"/":u.getRawPath())+
+            (u.getRawQuery()==null?"":"?"+u.getRawQuery());
     }
     static int[] fit(int width,int height,int max){
         if(width<=0||height<=0||max<=0)throw new IllegalArgumentException("Invalid dimensions");

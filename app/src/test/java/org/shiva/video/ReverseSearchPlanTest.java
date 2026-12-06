@@ -3,28 +3,26 @@ package org.shiva.video;
 import org.junit.Test;
 import static org.junit.Assert.*;
 import java.util.*;
+import org.json.JSONObject;
 
 public class ReverseSearchPlanTest {
-    @Test public void allFourProvidersBothOrientations(){
+    @Test public void allConfiguredProvidersBothOrientations(){
         List<ReverseSearchPlan.Step> list=ReverseSearchPlan.all();
-        assertEquals(8,list.size());Set<String> seen=new HashSet<>();
-        for(ReverseSearchPlan.Step step:list){assertTrue(step.engine.accepts(step.engine.entry));assertTrue(seen.add(step.label()));}
+        assertEquals(4,list.size());Set<String> seen=new HashSet<>();
+        for(ReverseSearchPlan.Step step:list)assertTrue(seen.add(step.label()));
         for(ReverseSearchPlan.Engine e:ReverseSearchPlan.Engine.values()){
             assertTrue(seen.contains(e.label+" · Originală"));assertTrue(seen.contains(e.label+" · Oglindită"));
         }
     }
-    @Test public void providerUploadHostMustBeExactHttps(){
-        ReverseSearchPlan.Engine lens=ReverseSearchPlan.Engine.GOOGLE;
-        assertTrue(lens.accepts("https://lens.google.com/upload"));
-        assertTrue(lens.accepts("https://www.google.com:443/"));
-        assertFalse(lens.accepts("https://www.google.com.evil.example/"));
-        assertFalse(lens.accepts("https://evil.example/?next=www.google.com"));
-        assertFalse(lens.accepts("http://www.google.com/"));
-        assertFalse(lens.accepts("https://evil@www.google.com/"));
-        assertFalse(lens.accepts("https://www.google.com:444/"));
-        assertFalse(lens.accepts("content://org.shiva.video/"));
-        assertFalse(lens.accepts(null));
-        assertFalse(ReverseSearchPlan.Engine.BING.accepts("https://www.google.com/"));
+    @Test public void resultIsPublicHttpsNotSearchEngineOrLocalPage(){
+        assertEquals("https://example.org/a%2Fb?x=1",ReverseSearchPlan.publicLink("https://example.org/a%2Fb?x=1#test"));
+        assertNull(ReverseSearchPlan.publicLink("http://www.example.org/"));
+        assertNull(ReverseSearchPlan.publicLink("https://evil@www.example.org/"));
+        assertNull(ReverseSearchPlan.publicLink("https://www.example.org:444/"));
+        assertNull(ReverseSearchPlan.publicLink("https://www.bing.com/images/search?q=x"));
+        assertNull(ReverseSearchPlan.publicLink("https://127.0.0.1/"));
+        assertNull(ReverseSearchPlan.publicLink("content://org.shiva.video/"));
+        assertEquals(ReverseSearchPlan.resultKey("https://EXAMPLE.org/a"),ReverseSearchPlan.resultKey("https://example.org/a"));
     }
     @Test public void scalePreservesOrientationAndAvoidsUpsize(){
         assertArrayEquals(new int[]{2560,1280},ReverseSearchPlan.fit(6000,3000,2560));
@@ -32,8 +30,19 @@ public class ReverseSearchPlanTest {
         assertArrayEquals(new int[]{120,80},ReverseSearchPlan.fit(120,80,2560));
         assertArrayEquals(new int[]{2560,1},ReverseSearchPlan.fit(100000,1,2560));
     }
-    @Test public void desktopModeUsesInstalledChromeVersion(){
-        String agent=ReverseSearchPlan.desktopAgent("Mozilla/5.0 (Linux; Android) Chrome/131.0.1.2 Mobile Safari/537.36");
-        assertTrue(agent.contains("Chrome/131.0.1.2"));assertFalse(agent.contains("Android"));assertFalse(agent.contains("Mobile"));
+    @Test public void googleExactResultsOnly()throws Exception{
+        JSONObject j=new JSONObject("{\"search_metadata\":{\"status\":\"Success\"},\"exact_matches\":[{\"link\":\"https://example.org/photo\",\"title\":\"Original\"},{\"link\":\"https://www.google.com/search\"}],\"visual_matches\":[{\"link\":\"https://example.org/similar\"}]}");
+        List<ReverseSearchApi.Match> matches=ReverseSearchApi.parse(ReverseSearchPlan.Engine.GOOGLE,j);
+        assertEquals(1,matches.size());assertEquals("https://example.org/photo",matches.get(0).url);
+    }
+    @Test public void bingUsesActualSourceNotNavigation()throws Exception{
+        JSONObject j=new JSONObject("{\"search_metadata\":{\"status\":\"Success\"},\"pages_with_this_image\":[{\"title\":\"Page\",\"source\":\"https://example.org/photo\",\"link\":\"https://www.bing.com/images/search\"}]}");
+        assertEquals("https://example.org/photo",ReverseSearchApi.parse(ReverseSearchPlan.Engine.BING,j).get(0).url);
+    }
+    @Test(expected=ReverseSearchApi.Failure.class) public void providerFailureIsNotEmptyResults()throws Exception{
+        ReverseSearchApi.parse(ReverseSearchPlan.Engine.GOOGLE,new JSONObject("{\"error\":\"bad key\"}"));
+    }
+    @Test public void successfulEmptySearch()throws Exception{
+        assertTrue(ReverseSearchApi.parse(ReverseSearchPlan.Engine.GOOGLE,new JSONObject("{\"search_metadata\":{\"status\":\"Success\"},\"exact_matches\":[]}")).isEmpty());
     }
 }

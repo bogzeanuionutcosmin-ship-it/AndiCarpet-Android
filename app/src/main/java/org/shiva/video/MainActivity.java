@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
     private ReverseSearchPanel searchPanel;
     private SharedPreferences settings;
     private volatile boolean adBlockEnabled;
+    private final java.util.concurrent.atomic.AtomicInteger serviceAds=new java.util.concurrent.atomic.AtomicInteger();
     private boolean showingDownloads, showingSearch;
     private Spinner quality;
     private TextView status;
@@ -58,6 +59,8 @@ public class MainActivity extends Activity {
         volatile long generation;
         volatile boolean closed;
         int progress=100;
+        boolean playerObserved;int playbackHeight;
+        final java.util.concurrent.atomic.AtomicInteger blockedAds=new java.util.concurrent.atomic.AtomicInteger();
         final Map<String,Source> sources=new LinkedHashMap<>();
         final Set<String> probed=new HashSet<>();
         final Set<String> observedStreams=ConcurrentHashMap.newKeySet();
@@ -88,6 +91,14 @@ public class MainActivity extends Activity {
         streamDownloads=StreamDownloads.get(this);
         settings=getSharedPreferences("browser_settings",MODE_PRIVATE);
         adBlockEnabled=settings.getBoolean("adblock",true);
+        ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient(){
+            @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest request){
+                if(AdBlockRules.blocks(request.getUrl().getHost(),adBlockEnabled,request.isForMainFrame())){
+                    serviceAds.incrementAndGet();return blockedResponse();
+                }
+                return null;
+            }
+        });
         browserStorage=new BrowserStorage(this);browserSession=browserStorage.load();
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
@@ -162,7 +173,7 @@ public class MainActivity extends Activity {
         download.setOnClickListener(v->{int pos=quality.getSelectedItemPosition();if(pos>=0&&pos<shown.size())download(shown.get(pos));});
         downloadsPanel=new DownloadsPanel(this);root.addView(downloadsPanel,new LinearLayout.LayoutParams(-1,0,1));
         downloadsPanel.setVisibility(View.GONE);
-        searchPanel=new ReverseSearchPanel(this,this::open);root.addView(searchPanel,new LinearLayout.LayoutParams(-1,0,1));searchPanel.setVisibility(View.GONE);
+        searchPanel=new ReverseSearchPanel(this,url->newTab(url,false));root.addView(searchPanel,new LinearLayout.LayoutParams(-1,0,1));searchPanel.setVisibility(View.GONE);
         activatePage(browserSession.selected(),true);
         updater=new Updater(this,ignored->{if(!destroying){menu.setText(updater!=null&&updater.available()?"⋮ ↑":"⋮");menu.setContentDescription(updater!=null&&updater.available()?"Meniu, actualizare disponibilă":"Meniu opțiuni SHIVA");}});
         if(state==null)handleSharedIntent(getIntent());
@@ -213,7 +224,7 @@ public class MainActivity extends Activity {
     private void showMenu(){
         PopupMenu popup=new PopupMenu(this,menu);
         android.view.Menu m=popup.getMenu();
-        m.add(0,1,0,"AdBlock").setCheckable(true).setChecked(adBlockEnabled);
+        m.add(0,1,0,"AdBlock"+(current!=null&&adBlockEnabled?" ("+current.blockedAds.get()+" blocate)":"")).setCheckable(true).setChecked(adBlockEnabled);
         m.add(0,2,1,"Diagnostic / Error log");
         m.add(0,3,2,updater==null?"Update":updater.label());
         BrowserSession.Page page=browserSession.selected();
@@ -338,7 +349,7 @@ public class MainActivity extends Activity {
         progress.setProgress(p.progress);progress.setVisibility(p.progress<100?View.VISIBLE:View.INVISIBLE);
     }
     private void resetPage(PageRuntime p){
-        p.generation++;p.sources.clear();p.probed.clear();p.observedStreams.clear();p.seenManifests.clear();p.selectedUrl=null;p.followBest=true;
+        p.generation++;p.sources.clear();p.probed.clear();p.observedStreams.clear();p.seenManifests.clear();p.selectedUrl=null;p.followBest=true;p.playerObserved=false;p.playbackHeight=0;p.blockedAds.set(0);
         if(p.hold!=null)p.hold.invalidate();if(current==p){download.setText("↓ DOWNLOAD");refreshSources();}
     }
     private boolean alive(PageRuntime page,long gen){return !destroying&&!page.closed&&page.generation==gen;}
@@ -404,8 +415,9 @@ public class MainActivity extends Activity {
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest req){
                 Uri requestUrl=req.getUrl();
-                if(AdBlockRules.blocks(requestUrl.getHost(),adBlockEnabled,req.isForMainFrame()))
-                    return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));
+                if(AdBlockRules.blocks(requestUrl.getHost(),adBlockEnabled,req.isForMainFrame())){
+                    page.blockedAds.incrementAndGet();return blockedResponse();
+                }
                 if(!page.closed&&"GET".equals(req.getMethod())){
                     long gen=page.generation;observeStream(page,requestUrl.toString(),null,gen);detect(page,requestUrl.toString(),null,0,0,gen);
                 }
@@ -414,6 +426,10 @@ public class MainActivity extends Activity {
         });
         view.setDownloadListener((u,a,c,m,l)->{long gen=page.generation;observeStream(page,u,m,gen);detect(page,u,m,0,0,gen);});
         page.hold=new ImageHold(view,image->{if(page==current&&!page.closed)downloadImage(image);},url->linkOptions(page,url));
+    }
+
+    private static WebResourceResponse blockedResponse(){
+        return new WebResourceResponse("text/plain","UTF-8",204,"No Content",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
     }
 
     private void open(String text){
@@ -468,13 +484,34 @@ public class MainActivity extends Activity {
             PageRuntime page=current;
             if(showingDownloads||showingSearch||page==null||page.closed){handler.postDelayed(this,2500);return;}
             long gen=page.generation;
-            page.view.evaluateJavascript("(function(){return Array.from(document.querySelectorAll('video')).map(v=>({url:v.currentSrc||v.src,w:v.videoWidth,h:v.videoHeight}));})()",result->{
+            // Observe actual HTML media playback, including same-origin frames and open shadow roots.
+            // This does not resolve private, encrypted or player-internal streaming URLs.
+            String adStyle="(function(){let s=document.getElementById('shiva-ad-slots');"
+                +(adBlockEnabled?"if(!s&&document.head){s=document.createElement('style');s.id='shiva-ad-slots';s.textContent='ins.adsbygoogle,iframe[src*=\"//pagead2.googlesyndication.com/\"],iframe[src*=\"//googleads.g.doubleclick.net/\"]{display:none!important}';document.head.appendChild(s)}":"if(s)s.remove()")
+                +"})()";
+            page.view.evaluateJavascript(adStyle,null);
+            String js="(function(){let out=[],roots=0;function scan(r){if(!r||++roots>40||out.length>=30)return;"
+                +"for(const v of r.querySelectorAll('video')){if(out.length>=30)break;out.push({url:v.currentSrc||v.src||'',w:v.videoWidth,h:v.videoHeight,ready:v.readyState});}"
+                +"for(const f of r.querySelectorAll('iframe')){try{scan(f.contentDocument)}catch(e){}}"
+                +"let n=0;for(const e of r.querySelectorAll('*')){if(++n>3000)break;if(e.shadowRoot)scan(e.shadowRoot)}}scan(document);return out})()";
+            page.view.evaluateJavascript(js,result->{
                 if(!alive(page,gen)||result==null)return;
-                try{JSONArray videos=new JSONArray(result);for(int i=0;i<videos.length();i++){
-                    JSONObject v=videos.getJSONObject(i);
-                    observeStream(page,v.optString("url"),null,gen);
-                    detect(page,v.optString("url"),"video/mp4",v.optInt("w"),v.optInt("h"),gen);
-                }}catch(Exception ignored){}
+                try{
+                    int previousHeight=page.playbackHeight;boolean previousPlayer=page.playerObserved;
+                    int previousFormats=page.observedStreams.size();
+                    JSONArray videos=new JSONArray(result);
+                    for(int i=0;i<videos.length();i++){
+                        JSONObject v=videos.getJSONObject(i);
+                        String url=v.optString("url");int h=v.optInt("h");
+                        if(h>0||v.optInt("ready")>0||!url.isEmpty())page.playerObserved=true;
+                        page.playbackHeight=Math.max(page.playbackHeight,h);
+                        observeStream(page,url,null,gen);
+                        detect(page,url,"video/mp4",v.optInt("w"),h,gen);
+                    }
+                    String playback=MediaObservation.status(page.playerObserved,!page.observedStreams.isEmpty(),MediaObservation.youtube(page.state.url),page.playbackHeight);
+                    if(current==page&&(previousPlayer!=page.playerObserved||previousHeight!=page.playbackHeight||
+                            previousFormats!=page.observedStreams.size()||page.sources.isEmpty()&&!status.getText().toString().equals(playback)))refreshSources();
+                }catch(Exception ignored){}
             });
             handler.postDelayed(this,2500);
         }
@@ -486,14 +523,15 @@ public class MainActivity extends Activity {
         shown.clear();if(page!=null)shown.addAll(page.sources.values());
         shown.sort((a,b)->{int cmp=Long.compare(b.pixels(),a.pixels());return cmp!=0?cmp:Long.compare(b.rate(),a.rate());});
         adapter.setNotifyOnChange(false);adapter.clear();
-        if(shown.isEmpty()){adapter.add("Niciun video detectat");if(page!=null)page.selectedUrl=null;}
+        boolean player=page!=null&&page.playerObserved,stream=page!=null&&!page.observedStreams.isEmpty();
+        if(shown.isEmpty()){adapter.add(MediaObservation.emptyLabel(player,stream));if(page!=null)page.selectedUrl=null;}
         else for(int i=0;i<shown.size();i++)adapter.add(shown.get(i).label(i+1));
         int pos=0;
         if(page!=null&&!page.followBest&&page.selectedUrl!=null)for(int i=0;i<shown.size();i++)if(shown.get(i).key.equals(page.selectedUrl)){pos=i;break;}
         if(page!=null&&!shown.isEmpty())page.selectedUrl=shown.get(pos).key;
         adapter.notifyDataSetChanged();quality.setSelection(pos,false);
         quality.setEnabled(!shown.isEmpty());download.setEnabled(!shown.isEmpty());download.setAlpha(shown.isEmpty()?.45f:1f);
-        status.setText(shown.isEmpty()?"Pornește un videoclip pentru detectare":shown.size()+" surse media • max. rezoluție cunoscută implicit");
+        status.setText(shown.isEmpty()?MediaObservation.status(player,stream,page!=null&&MediaObservation.youtube(page.state.url),page==null?0:page.playbackHeight):shown.size()+" surse media • max. rezoluție cunoscută implicit");
         refreshing=false;
     }
     private void download(Source source){
@@ -561,8 +599,10 @@ public class MainActivity extends Activity {
     }
     private void diagnosePage(){
         PageRuntime page=current;
-        String details=page==null||page.sources.isEmpty()?"Nu există o sursă video compatibilă detectată.":"Surse video compatibile detectate: "+page.sources.size();
+        String details=page==null||page.sources.isEmpty()?MediaObservation.status(page!=null&&page.playerObserved,page!=null&&!page.observedStreams.isEmpty(),page!=null&&MediaObservation.youtube(page.state.url),page==null?0:page.playbackHeight):"Surse video compatibile detectate: "+page.sources.size();
         if(page!=null){
+            details+="\nAdBlock: "+(adBlockEnabled?"activ":"oprit")+"; "+page.blockedAds.get()+" cereri blocate pe pagina curentă; "+serviceAds.get()+" din Service Worker (toate taburile, sesiunea curentă).";
+            if(MediaObservation.youtube(page.state.url))details+="\nReclamele integrate în fluxul video pot rămâne. Nu blocăm serverele care livrează și clipul.";
             if(!page.observedStreams.isEmpty())details+="\nFormate observate: "+String.join(", ",new TreeSet<>(page.observedStreams))+".";
             if(page.sources.isEmpty())journal.event("Diagnostic video",page.state.url,details,
                 page.observedStreams.isEmpty()?"Pornește videoclipul și reîncarcă pagina dacă este necesar. Verifică dacă AdBlock interferează.":"Verifică erorile de manifest. Sunt acceptate fluxuri HLS VOD și DASH statice neprotejate, în structurile suportate; blob fără manifest și fluxurile protejate nu sunt acceptate.");
@@ -605,7 +645,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle out){saveSession(true);super.onSaveInstanceState(out);}
     @Override protected void onDestroy(){
-        saveSession(true);destroying=true;handler.removeCallbacksAndMessages(null);probes.shutdownNow();streamProbes.shutdownNow();
+        saveSession(true);destroying=true;ServiceWorkerController.getInstance().setServiceWorkerClient(null);handler.removeCallbacksAndMessages(null);probes.shutdownNow();streamProbes.shutdownNow();
         if(downloadsPanel!=null)downloadsPanel.close();if(searchPanel!=null)searchPanel.close();
         for(PageRuntime page:new ArrayList<>(runtimes.values()))destroyPage(page);runtimes.clear();current=null;web=null;super.onDestroy();
     }
