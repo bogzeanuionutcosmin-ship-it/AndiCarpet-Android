@@ -25,14 +25,14 @@ final class ReverseSearchPanel extends LinearLayout {
     private final LinearLayout results,checks;
     private final ImageView[] previews=new ImageView[2];
     private final Bitmap[] bitmaps=new Bitmap[2];
-    private final TextView photoLabel,status;
-    private final Button search,clear,configure;
+    private final TextView photoLabel,status,accountStatus;
+    private final Button search,clear,configure,verify;
     private final ProgressBar progress;
     private final Map<String,ResultRow> rows=new LinkedHashMap<>();
     private SearchImage image;
-    private Future<?> job;
+    private Future<?> job,accountJob;
     private int generation,done,succeeded;
-    private boolean closed,preparing,busy,visible;
+    private boolean closed,preparing,busy,visible,checkingAccount;
     private AlertDialog dialog;
     private static final class ResultRow {
         final TextView origins;final Set<String> labels=new LinkedHashSet<>();
@@ -59,7 +59,11 @@ final class ReverseSearchPanel extends LinearLayout {
         Button pick=button("Alege o poză",BLUE);actions.addView(pick,new LayoutParams(0,-1,1));pick.setOnClickListener(v->choose());
         clear=button("Elimină / anulează",PANEL);LayoutParams cp=new LayoutParams(0,-1,1);cp.leftMargin=dp(6);actions.addView(clear,cp);clear.setOnClickListener(v->clear());
         search=button("Caută automat în toate",BLUE);form.addView(search,spacing(-1,dp(48),8));search.setOnClickListener(v->requestSearch());
-        configure=button("Configurează cheia API",PANEL);form.addView(configure,spacing(-1,dp(40),6));configure.setOnClickListener(v->configure(false));
+        LinearLayout apiActions=new LinearLayout(a);form.addView(apiActions,spacing(-1,dp(44),6));
+        configure=button("Configurează API",PANEL);apiActions.addView(configure,new LayoutParams(0,-1,1));configure.setOnClickListener(v->configure(false));
+        verify=button("Verifică API / cotă",PANEL);LayoutParams vp=new LayoutParams(0,-1,1);vp.leftMargin=dp(6);apiActions.addView(verify,vp);
+        verify.setOnClickListener(v->verifyAccount());
+        accountStatus=label("Verificarea contului nu consumă căutări.",12,MUTED);form.addView(accountStatus,spacing(-1,-2,4));
         status=label("Alege o imagine pentru a începe.",14,LIGHT);status.setPadding(0,dp(8),0,dp(5));form.addView(status);
         progress=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(ReverseSearchPlan.all().size());progress.setVisibility(GONE);form.addView(progress,new LayoutParams(-1,dp(8)));
         checks=new LinearLayout(a);checks.setOrientation(VERTICAL);form.addView(checks);
@@ -98,61 +102,117 @@ final class ReverseSearchPanel extends LinearLayout {
         });
     }
     private void refresh(){
-        search.setEnabled(image!=null&&!preparing&&!busy);clear.setEnabled(image!=null||preparing||busy);
-        configure.setEnabled(!preparing&&!busy);
-        try{configure.setText(secrets.read().isEmpty()?"Configurează cheia API":"Cheie API configurată • modifică");}
-        catch(Exception e){configure.setText("Reconfigurează cheia API");}
+        search.setEnabled(image!=null&&!preparing&&!busy&&!checkingAccount);clear.setEnabled(image!=null||preparing||busy);
+        configure.setEnabled(!preparing&&!busy&&!checkingAccount);
+        boolean hasKey=false;
+        try{hasKey=!secrets.read().isEmpty();configure.setText(hasKey?"API configurat • modifică":"Configurează API");}
+        catch(Exception e){configure.setText("Reconfigurează API");}
+        verify.setEnabled(hasKey&&!busy&&!preparing&&!checkingAccount);
     }
     private void requestSearch(){
-        if(image==null||busy||closed||dialog!=null)return;
+        if(image==null||busy||checkingAccount||closed||dialog!=null)return;
         String key;
         try{key=secrets.read();}catch(Exception e){key="";}
         if(key.isEmpty()){status.setText("Căutarea automată necesită o cheie SerpApi. Configureaz-o o singură dată.");configure(true);return;}
         final String value=key;
         dialog=new AlertDialog.Builder(a).setTitle("Caută în toate automat")
-            .setMessage("Trimite originalul și copia oglindită către SerpApi pentru căutarea de copii publice prin Google Lens și Bing? Sunt 4 căutări API și 2 încărcări; acestea pot consuma cota planului tău. Nu trimite imagini private, intime sau confidențiale.")
+            .setMessage("Trimite originalul și copia oglindită către SerpApi pentru căutarea de copii publice prin Google Lens și Bing? Se verifică întâi contul; urmează cel mult 4 căutări API și 2 încărcări, în limita cotei planului tău. Nu trimite imagini private, intime sau confidențiale.")
             .setPositiveButton("Caută",(d,i)->start(value)).setNegativeButton("Anulează",null).create();
         dialog.setOnDismissListener(d->dialog=null);dialog.show();
     }
     private void configure(boolean thenSearch){
-        if(closed||dialog!=null||busy)return;
+        if(closed||dialog!=null||busy||checkingAccount)return;
         EditText key=new EditText(a);key.setSingleLine(true);key.setHint("Cheia API SerpApi");
         key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         key.setSaveEnabled(false);
         dialog=new AlertDialog.Builder(a).setTitle("Căutare automată • configurare")
             .setMessage("Ai nevoie de o cheie personală SerpApi (serpapi.com). Ea se salvează criptat pe telefon; nu în GitHub. Planul gratuit are o cotă limitată. Cheia se trimite numai API-ului. Înlocuiește cheia aici atunci când este necesar.")
-            .setView(key).setNeutralButton("Șterge cheia",(d,i)->{try{secrets.save("");}catch(Exception ignored){}refresh();})
+            .setView(key).setNeutralButton("Șterge cheia",(d,i)->{try{secrets.save("");}catch(Exception ignored){}accountStatus.setText("Cheia a fost ștearsă.");refresh();})
             .setNegativeButton("Anulează",null).setPositiveButton("Salvează",null).create();
         dialog.setOnDismissListener(d->dialog=null);dialog.show();
         AlertDialog current=dialog;
         current.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String value=key.getText().toString().trim();
             if(!value.matches("[A-Za-z0-9_-]{20,200}")){key.setError("Introdu cheia API completă.");return;}
-            try{secrets.save(value);key.setText("");current.dismiss();refresh();if(thenSearch)a.getWindow().getDecorView().post(()->requestSearch());}
+            try{
+                secrets.save(value);key.setText("");current.dismiss();accountStatus.setText("Cheie salvată • neverificată");refresh();
+                if(thenSearch)a.getWindow().getDecorView().post(()->requestSearch());else verifyAccount();
+            }
             catch(Exception e){key.setError("Cheia nu a putut fi salvată pe acest dispozitiv.");}
         });
     }
+    private void verifyAccount(){
+        if(closed||busy||checkingAccount)return;
+        String key;
+        try{key=secrets.read();}catch(Exception e){key="";}
+        if(key.isEmpty()){accountStatus.setText("Configurează cheia SerpApi.");return;}
+        final String value=key;
+        checkingAccount=true;accountStatus.setText("Verific cheia și cota fără încărcarea imaginii…");refresh();
+        accountJob=worker.submit(()->{
+            String result;
+            try{result=new ReverseSearchApi(value).account().label();}
+            catch(Exception e){result=message(e);}
+            final String text=result;
+            a.runOnUiThread(()->{
+                if(closed||a.isDestroyed())return;
+                checkingAccount=false;accountJob=null;accountStatus.setText(text);refresh();
+            });
+        });
+    }
     private void start(String key){
-        if(image==null||closed||busy)return;
+        if(image==null||closed||busy||checkingAccount)return;
         int g=++generation;SearchImage selected=image;busy=true;done=0;succeeded=0;rows.clear();results.removeAllViews();checks.removeAllViews();
-        progress.setProgress(0);progress.setVisibility(VISIBLE);status.setText("Caut automat • 0/4");refresh();
+        progress.setProgress(0);progress.setVisibility(VISIBLE);status.setText("Verific cheia și cota…");refresh();
         job=worker.submit(()->{
             ReverseSearchApi api=new ReverseSearchApi(key);
+            ReverseSearchApi.Account account;
+            try{account=api.account();}
+            catch(Exception e){
+                String reason=message(e);
+                a.runOnUiThread(()->{if(live(g))accountFailed(reason);});
+                return;
+            }
+            if(Thread.currentThread().isInterrupted())return;
+            a.runOnUiThread(()->{if(live(g)){accountStatus.setText(account.label());status.setText("Caut automat • 0/4");}});
+            if(account.remaining==0){
+                a.runOnUiThread(()->{if(live(g))accountFailed("Cota SerpApi este epuizată. Nicio imagine nu a fost încărcată.");});
+                return;
+            }
+            long budget=account.remaining<0?Long.MAX_VALUE:account.remaining;
+            String abort=null;
             for(ReverseSearchPlan.Variant variant:ReverseSearchPlan.Variant.values()){
                 if(Thread.currentThread().isInterrupted())return;
-                String id=null,error=null;
-                try{id=api.upload(selected.uploadBytes(variant));}
-                catch(Exception|OutOfMemoryError e){error=message(e);}
+                String id=null,error=abort;
+                if(error==null&&budget<=0)error="Cota disponibilă este epuizată.";
+                if(error==null){
+                    a.runOnUiThread(()->{if(live(g))status.setText("Încărcare imagine • "+variant.label);});
+                    try{id=api.upload(selected.uploadBytes(variant));}
+                    catch(Exception|OutOfMemoryError e){
+                        error=message(e);
+                        if(e instanceof ReverseSearchApi.Failure&&((ReverseSearchApi.Failure)e).stopSearches())abort=error;
+                    }
+                }
                 for(ReverseSearchPlan.Engine engine:ReverseSearchPlan.Engine.values()){
                     if(Thread.currentThread().isInterrupted())return;
                     ReverseSearchPlan.Step step=new ReverseSearchPlan.Step(engine,variant);
-                    List<ReverseSearchApi.Match> matches=null;String failure=error;
-                    if(id!=null)try{matches=api.search(engine,id);}catch(Exception e){failure=message(e);}
+                    List<ReverseSearchApi.Match> matches=null;String failure=abort!=null?abort:error;
+                    if(id!=null&&failure==null){
+                        if(budget<=0)failure="Cota disponibilă este epuizată.";
+                        else try{matches=api.search(engine,id);budget--;}
+                        catch(Exception e){
+                            failure=message(e);
+                            if(e instanceof ReverseSearchApi.Failure&&((ReverseSearchApi.Failure)e).stopSearches())abort=failure;
+                        }
+                    }
                     List<ReverseSearchApi.Match> list=matches;String report=failure;
                     a.runOnUiThread(()->{if(live(g))complete(step,list,report);});
                 }
             }
         });
+    }
+    private void accountFailed(String reason){
+        busy=false;progress.setVisibility(GONE);accountStatus.setText(reason);
+        status.setText("Căutarea nu a pornit. Nicio imagine nu a fost încărcată.");refresh();
     }
     private static String message(Throwable t){
         if(t instanceof ReverseSearchApi.Failure)return t.getMessage();
@@ -172,6 +232,7 @@ final class ReverseSearchPanel extends LinearLayout {
         if(done==ReverseSearchPlan.all().size()){
             busy=false;progress.setVisibility(GONE);
             if(succeeded==0)status.setText("Căutarea a eșuat. Vezi motivele mai jos.");
+            else if(rows.isEmpty())status.setText("0 potriviri exacte • "+succeeded+"/4 căutări reușite"+(succeeded<done?" (parțial)":""));
             else status.setText(rows.size()+" rezultate unice • "+succeeded+"/4 căutări reușite"+(succeeded<done?" (rezultate parțiale)":""));
             refresh();
         }
@@ -198,6 +259,6 @@ final class ReverseSearchPanel extends LinearLayout {
     }
     void panelVisible(boolean visible){this.visible=visible;}
     boolean back(){return false;}
-    void close(){if(closed)return;closed=true;clear();worker.shutdownNow();}
+    void close(){if(closed)return;closed=true;if(accountJob!=null)accountJob.cancel(true);clear();worker.shutdownNow();}
     private void toast(String message){Toast.makeText(a,message,Toast.LENGTH_SHORT).show();}
 }

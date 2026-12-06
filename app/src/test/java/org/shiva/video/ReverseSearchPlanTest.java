@@ -45,4 +45,43 @@ public class ReverseSearchPlanTest {
     @Test public void successfulEmptySearch()throws Exception{
         assertTrue(ReverseSearchApi.parse(ReverseSearchPlan.Engine.GOOGLE,new JSONObject("{\"search_metadata\":{\"status\":\"Success\"},\"exact_matches\":[]}")).isEmpty());
     }
+    @Test public void successfulSearchWithNoResultsMessage()throws Exception{
+        for(ReverseSearchPlan.Engine e:ReverseSearchPlan.Engine.values()){
+            JSONObject j=new JSONObject().put("search_metadata",new JSONObject().put("status","Success"))
+                .put("error","The search engine hasn't returned any results for this query.");
+            assertTrue(ReverseSearchApi.parse(e,j).isEmpty());
+        }
+    }
+    @Test public void failedSearchIsNotAnEmptyMatchSet()throws Exception{
+        JSONObject j=new JSONObject().put("search_metadata",new JSONObject().put("status","Error"))
+                .put("error","Please try again later");
+        try{
+            ReverseSearchApi.parse(ReverseSearchPlan.Engine.BING,j);
+            fail("Expected provider failure");
+        }catch(ReverseSearchApi.Failure e){assertEquals(ReverseSearchApi.Reason.PROVIDER,e.reason);}
+    }
+    @Test public void accountShowsOnlyQuota()throws Exception{
+        JSONObject j=new JSONObject().put("account_status","Active").put("total_searches_left",4)
+            .put("api_key","secret-key").put("email","private@example.org");
+        ReverseSearchApi.Account account=ReverseSearchApi.parseAccount(j);
+        assertEquals(4,account.remaining);
+        assertFalse(account.label().contains("secret-key"));
+        assertFalse(account.label().contains("private@example.org"));
+    }
+    @Test public void exhaustedAccountReportsZero()throws Exception{
+        assertEquals(0,ReverseSearchApi.parseAccount(new JSONObject().put("account_status","Active")
+            .put("total_searches_left",0)).remaining);
+    }
+    @Test public void errorsClassifiedWithoutLeakingProviderBody(){
+        ReverseSearchApi.Failure auth=ReverseSearchApi.failure(ReverseSearchApi.Stage.ACCOUNT,401,"Invalid API key: confidential-token");
+        assertEquals(ReverseSearchApi.Reason.KEY,auth.reason);
+        assertTrue(auth.stopSearches());
+        assertFalse(auth.getMessage().contains("confidential-token"));
+        assertEquals(ReverseSearchApi.Reason.QUOTA,ReverseSearchApi.failure(ReverseSearchApi.Stage.SEARCH,429,"").reason);
+        assertEquals(ReverseSearchApi.Reason.IMAGE,ReverseSearchApi.failure(ReverseSearchApi.Stage.UPLOAD,400,"Invalid image format").reason);
+        assertEquals(ReverseSearchApi.Reason.IMAGE_ID,ReverseSearchApi.failure(ReverseSearchApi.Stage.SEARCH,400,"Invalid image_id").reason);
+    }
+    @Test(expected=ReverseSearchApi.Failure.class) public void inactiveAccountDoesNotPass()throws Exception{
+        ReverseSearchApi.parseAccount(new JSONObject().put("account_status","Inactive"));
+    }
 }
