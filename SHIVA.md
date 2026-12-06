@@ -2,6 +2,12 @@
 
 HTTPS browser with a separate Downloads tab, persistent AdBlock switch, direct download button and selector of detected video sources with measured resolution where available. Highest known resolution is selected initially. Downloads go to Android Downloads.
 
+## Compact UI (0.4.28+)
+- Original SHIVA play/download prism adaptive launcher icon and lightweight local vector action icons (no downloaded artwork or icon fonts).
+- The browser, downloads, image search and options share one compact top bar with accessible names and tooltips; tab restoration, bookmarks and AdBlock settings are unchanged. The media controls appear only for selectable sources, with full status and diagnostics behind the information icon. Preview remains mandatory before download.
+- The explicit address field accepts HTTPS domains or ordinary search text (Google web search). Malformed URL-like input is rejected rather than sent as a search query; shared links still use URL-only validation. The menu includes copy and share current page.
+- Reverse image search groups pick/search/clear and API key/quota verification into compact rows. Information is behind an info button, errors automatically expand, and per-engine details can be shown or collapsed; consent, exact-match behavior and free quota guards remain unchanged.
+
 ## Browser and downloads
 - Bare domains (e.g. `example.com/path`) automatically receive HTTPS; `www` is never required or added. Explicit HTTP links are upgraded to HTTPS, and HTTP-only sites remain unsupported.
 - The Downloads tab reads Android DownloadManager status and shows active/waiting/paused/completed/failed items, known bytes and progress, and opens completed videos. Android may remove entries from its history when files are deleted. Existing files in shared Downloads are not deleted by this feature.
@@ -77,3 +83,4 @@ The ↻ button loads the tab's saved/approved HTTPS URL explicitly using WebView
 ### HLS detection and expired sources
 
 Browser request URLs, explicit format hints and (on compatible WebViews) response MIME metadata from ordinary player GET requests detect HLS/DASH even when a manifest has no filename extension. Script hints are accepted only for an exact HTTPS URL actually observed in that WebView. The observer reads no response body, cookies or authorization headers and does not change browser requests. Manifest parsing still rejects protected or unsupported streams. When HLS is observed, unrelated network-only direct MP4 candidates are not offered instead of the stream; positively identified direct player files remain eligible. Known stream segments are not standalone downloads. Direct-file metadata probes were removed so unknown short-lived URLs are not consumed just to discover dimensions. A preview or manifest HTTP 404/410 retires the exact failed source temporarily (2 minutes for 404, 10 for 410) within that live tab, including across reloads, without blocking its CDN or new signed URLs. Preview has a manual reload button; diagnostics report expired sources and HLS manifest failures. A 410 response from the server cannot be made downloadable by the app.
+

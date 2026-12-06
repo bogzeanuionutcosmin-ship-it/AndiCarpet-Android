@@ -27,12 +27,14 @@ final class ReverseSearchPanel extends LinearLayout {
     private final ImageView[] previews=new ImageView[2];
     private final Bitmap[] bitmaps=new Bitmap[2];
     private final TextView photoLabel,status,accountStatus;
-    private final Button search,clear,configure,verify;
+    private final Button search,checksToggle;
+    private final ImageButton clear,configure,verify;
     private final ProgressBar progress;
     private final Map<String,ResultRow> rows=new LinkedHashMap<>();
     private SearchImage image;
     private Future<?> job,accountJob;
     private int generation,done,succeeded,skipped;
+    private boolean checksExpanded;
     private boolean closed,preparing,busy,visible,checkingAccount;
     private AlertDialog dialog;
     private static final class ResultRow {
@@ -45,9 +47,16 @@ final class ReverseSearchPanel extends LinearLayout {
         setOrientation(VERTICAL);setBackgroundColor(BG);
         ScrollView scroll=new ScrollView(a);scroll.setFillViewport(true);addView(scroll,new LayoutParams(-1,-1));
         LinearLayout form=new LinearLayout(a);form.setOrientation(VERTICAL);form.setPadding(dp(12),dp(10),dp(12),dp(12));scroll.addView(form);
-        TextView title=label("Căutare după imagini",21,LIGHT);title.setTypeface(null,Typeface.BOLD);form.addView(title);
-        form.addView(label("Potriviri ale aceleiași imagini din pagini publice • Google Lens + Bing • originală și oglindită",13,MUTED),spacing(-1,-2,6));
-        LinearLayout thumbnails=new LinearLayout(a);form.addView(thumbnails,spacing(-1,dp(110),10));
+        LinearLayout header=new LinearLayout(a);header.setGravity(Gravity.CENTER_VERTICAL);form.addView(header,new LayoutParams(-1,dp(42)));
+        LinearLayout heading=new LinearLayout(a);heading.setOrientation(VERTICAL);header.addView(heading,new LayoutParams(0,-2,1));
+        TextView title=label("Căutare imagini",19,LIGHT);title.setTypeface(null,Typeface.BOLD);heading.addView(title);
+        heading.addView(label("Copii publice • Lens + Bing",12,MUTED));
+        ImageButton help=UiIcons.button(a,R.drawable.ic_info,"Despre căutare și confidențialitate",PANEL);
+        header.addView(help,new LayoutParams(dp(42),dp(40)));
+        help.setOnClickListener(v->new AlertDialog.Builder(a).setTitle("Căutare • informații")
+            .setMessage("Căutarea trimite două copii JPEG fără EXIF către SerpApi și serviciile sale. Folosește numai imagini publice/neconfidențiale pentru care ai permisiune. Căutarea nu identifică persoane și nu deblochează conținut privat. Căutările se opresc la limita gratuită; nu utilizează credite suplimentare.")
+            .setPositiveButton("Închide",null).show());
+        LinearLayout thumbnails=new LinearLayout(a);form.addView(thumbnails,spacing(-1,dp(100),6));
         for(int i=0;i<2;i++){
             LinearLayout col=new LinearLayout(a);col.setOrientation(VERTICAL);col.setGravity(Gravity.CENTER_HORIZONTAL);
             LayoutParams cp=new LayoutParams(0,-1,1);cp.rightMargin=i==0?dp(6):0;thumbnails.addView(col,cp);
@@ -57,27 +66,31 @@ final class ReverseSearchPanel extends LinearLayout {
         }
         photoLabel=label("Nicio imagine selectată",13,MUTED);form.addView(photoLabel,spacing(-1,-2,6));
         LinearLayout actions=new LinearLayout(a);form.addView(actions,spacing(-1,dp(44),6));
-        Button pick=button("Alege o poză",BLUE);actions.addView(pick,new LayoutParams(0,-1,1));pick.setOnClickListener(v->choose());
-        clear=button("Elimină / anulează",PANEL);LayoutParams cp=new LayoutParams(0,-1,1);cp.leftMargin=dp(6);actions.addView(clear,cp);clear.setOnClickListener(v->clear());
-        search=button("Caută automat în toate",BLUE);form.addView(search,spacing(-1,dp(48),8));search.setOnClickListener(v->requestSearch());
-        LinearLayout apiActions=new LinearLayout(a);form.addView(apiActions,spacing(-1,dp(48),6));
-        configure=button("Configurează API",PANEL);apiActions.addView(configure,new LayoutParams(0,-1,1));configure.setOnClickListener(v->configure(false));
-        verify=button("Verifică API / cotă",PANEL);LayoutParams vp=new LayoutParams(0,-1,1);vp.leftMargin=dp(6);apiActions.addView(verify,vp);
+        Button pick=button("Alege poză",PANEL);UiIcons.withIcon(pick,R.drawable.ic_image);
+        actions.addView(pick,new LayoutParams(0,-1,1));pick.setOnClickListener(v->choose());
+        search=button("Caută în toate",BLUE);UiIcons.withIcon(search,R.drawable.ic_search);
+        LayoutParams sp=new LayoutParams(0,-1,1.2f);sp.leftMargin=dp(4);actions.addView(search,sp);search.setOnClickListener(v->requestSearch());
+        clear=UiIcons.button(a,R.drawable.ic_close,"Elimină imaginea / anulează",PANEL);
+        LayoutParams cp=new LayoutParams(dp(44),-1);cp.leftMargin=dp(4);actions.addView(clear,cp);clear.setOnClickListener(v->clear());
+        LinearLayout apiActions=new LinearLayout(a);apiActions.setGravity(Gravity.CENTER_VERTICAL);form.addView(apiActions,spacing(-1,-2,6));
+        accountStatus=label("Cotă gratuită • verifică API",12,MUTED);apiActions.addView(accountStatus,new LayoutParams(0,-2,1));
+        configure=UiIcons.button(a,R.drawable.ic_key,"Configurează cheia API",PANEL);apiActions.addView(configure,new LayoutParams(dp(44),dp(42)));configure.setOnClickListener(v->configure(false));
+        verify=UiIcons.button(a,R.drawable.ic_check,"Verifică API / cotă",PANEL);LayoutParams vp=new LayoutParams(dp(44),dp(42));vp.leftMargin=dp(4);apiActions.addView(verify,vp);
         verify.setOnClickListener(v->verifyAccount());
-        accountStatus=label("Doar cota gratuită • verificarea contului nu consumă căutări.",12,MUTED);form.addView(accountStatus,spacing(-1,-2,4));
         status=label("Alege o imagine pentru a începe.",14,LIGHT);status.setPadding(0,dp(8),0,dp(5));form.addView(status);
         progress=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(ReverseSearchPlan.all().size());progress.setVisibility(GONE);form.addView(progress,new LayoutParams(-1,dp(8)));
-        checks=new LinearLayout(a);checks.setOrientation(VERTICAL);form.addView(checks);
+        checksToggle=button("Detalii căutare",PANEL);UiIcons.withIcon(checksToggle,R.drawable.ic_info);
+        form.addView(checksToggle,spacing(-1,dp(38),4));checksToggle.setVisibility(GONE);
+        checksToggle.setOnClickListener(v->{checksExpanded=!checksExpanded;updateChecks();});
+        checks=new LinearLayout(a);checks.setOrientation(VERTICAL);form.addView(checks);checks.setVisibility(GONE);
         results=new LinearLayout(a);results.setOrientation(VERTICAL);form.addView(results);
-        TextView privacy=label("Căutarea trimite două copii JPEG fără EXIF către SerpApi și serviciile sale. Folosește numai imagini publice/neconfidențiale pentru care ai permisiune. Căutarea nu identifică persoane și nu deblochează conținut privat. Căutările se opresc la limita gratuită; nu utilizează credite suplimentare.",12,MUTED);
-        form.addView(privacy,spacing(-1,-2,14));
         SearchImage.cleanOld(a);refresh();
     }
     private int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
     private LayoutParams spacing(int w,int h,int top){LayoutParams p=new LayoutParams(w,h);p.topMargin=dp(top);return p;}
     private GradientDrawable round(int c){GradientDrawable b=new GradientDrawable();b.setColor(c);b.setCornerRadius(dp(10));return b;}
     private TextView label(String t,int size,int color){TextView v=new TextView(a);v.setText(t);v.setTextColor(color);v.setTextSize(size);return v;}
-    private Button button(String t,int color){Button b=new Button(a);b.setText(t);b.setTextSize(13);b.setAllCaps(false);b.setTextColor(LIGHT);b.setMinimumWidth(0);b.setMinWidth(0);b.setBackground(round(color));return b;}
+    private Button button(String t,int color){Button b=new Button(a);b.setText(t);b.setTextSize(13);b.setAllCaps(false);b.setTextColor(LIGHT);b.setMinimumWidth(0);b.setMinWidth(0);b.setPadding(dp(7),0,dp(7),0);b.setSingleLine(true);b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setBackground(UiIcons.background(a,color,10));return b;}
     private void choose(){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("image/*");i.addCategory(Intent.CATEGORY_OPENABLE);
         try{a.startActivityForResult(i,PICK_PHOTO);}catch(Exception e){toast("Nu există un selector de imagini.");}
@@ -106,9 +119,10 @@ final class ReverseSearchPanel extends LinearLayout {
         search.setEnabled(image!=null&&!preparing&&!busy&&!checkingAccount);clear.setEnabled(image!=null||preparing||busy);
         configure.setEnabled(!preparing&&!busy&&!checkingAccount);
         boolean hasKey=false;
-        try{hasKey=!secrets.read().isEmpty();configure.setText(hasKey?"Modifică API":"Configurează API");}
-        catch(Exception e){configure.setText("Reconfigurează API");}
+        try{hasKey=!secrets.read().isEmpty();UiIcons.setIcon(configure,R.drawable.ic_key,hasKey?"Modifică API":"Configurează API");}
+        catch(Exception e){UiIcons.setIcon(configure,R.drawable.ic_key,"Reconfigurează API");}
         verify.setEnabled(hasKey&&!busy&&!preparing&&!checkingAccount);
+        verify.setAlpha(verify.isEnabled()?1f:.45f);configure.setAlpha(configure.isEnabled()?1f:.45f);clear.setAlpha(clear.isEnabled()?1f:.45f);search.setAlpha(search.isEnabled()?1f:.45f);
     }
     private void requestSearch(){
         if(image==null||busy||checkingAccount||closed||dialog!=null)return;
@@ -169,7 +183,7 @@ final class ReverseSearchPanel extends LinearLayout {
         if(image==null||closed||busy||checkingAccount)return;
         String pause=quotaPause.reason();
         if(!pause.isEmpty()){accountFailed(pause);return;}
-        int g=++generation;SearchImage selected=image;busy=true;done=0;succeeded=0;skipped=0;rows.clear();results.removeAllViews();checks.removeAllViews();
+        int g=++generation;SearchImage selected=image;busy=true;done=0;succeeded=0;skipped=0;rows.clear();results.removeAllViews();checks.removeAllViews();checksExpanded=false;updateChecks();
         progress.setProgress(0);progress.setVisibility(VISIBLE);status.setText("Verific cheia și cota gratuită…");refresh();
         job=worker.submit(()->{
             ReverseSearchApi api=new ReverseSearchApi(key);
@@ -256,6 +270,7 @@ final class ReverseSearchPanel extends LinearLayout {
             for(ReverseSearchApi.Match m:matches)append(m,step.label());
         }
         checks.addView(label(step.label()+" — "+(matches==null?(wasSkipped?"Omisiune: ":"Eroare: ")+(failure==null?"căutare nereușită":failure):matches.size()+" potriviri"),12,matches==null&&!wasSkipped?0xffffaa9b:MUTED),spacing(-1,-2,4));
+        if(matches==null&&!wasSkipped)checksExpanded=true;updateChecks();
         progress.setProgress(done);
         status.setText(rows.size()+" rezultate unice • "+done+"/4 căutări");
         if(done==ReverseSearchPlan.all().size()){
@@ -270,6 +285,11 @@ final class ReverseSearchPanel extends LinearLayout {
             refresh();
         }
     }
+    private void updateChecks(){
+        checksToggle.setVisibility(checks.getChildCount()==0?GONE:VISIBLE);
+        checksToggle.setText((checksExpanded?"Ascunde detaliile":"Detalii căutare")+" ("+checks.getChildCount()+")");
+        checks.setVisibility(checksExpanded?VISIBLE:GONE);
+    }
     private void append(ReverseSearchApi.Match m,String origin){
         String key=ReverseSearchPlan.resultKey(m.url);
         ResultRow existing=rows.get(key);if(existing!=null){existing.add(origin);return;}
@@ -279,7 +299,7 @@ final class ReverseSearchPanel extends LinearLayout {
         TextView url=label(m.url,11,MUTED);url.setMaxLines(2);card.addView(url);
         TextView origins=label("",11,0xff91b7ff);card.addView(origins);
         ResultRow r=new ResultRow(origins);r.add(origin);rows.put(key,r);
-        Button open=button("Deschide rezultatul ↗",BG);card.addView(open,spacing(-1,dp(38),6));open.setOnClickListener(v->openBrowser.accept(m.url));
+        Button open=button("Deschide rezultatul",BG);UiIcons.withIcon(open,R.drawable.ic_external);card.addView(open,spacing(-1,dp(38),6));open.setOnClickListener(v->openBrowser.accept(m.url));
     }
     private boolean live(int g){return !closed&&g==generation&&!a.isDestroyed();}
     private void clear(){
@@ -287,7 +307,7 @@ final class ReverseSearchPanel extends LinearLayout {
         if(dialog!=null)dialog.dismiss();preparing=false;busy=false;
         for(int i=0;i<2;i++){previews[i].setImageDrawable(null);if(bitmaps[i]!=null){bitmaps[i].recycle();bitmaps[i]=null;}}
         if(image!=null){image.close();image=null;}
-        results.removeAllViews();checks.removeAllViews();rows.clear();progress.setVisibility(GONE);
+        results.removeAllViews();checks.removeAllViews();checksExpanded=false;updateChecks();rows.clear();progress.setVisibility(GONE);
         photoLabel.setText("Nicio imagine selectată");status.setText("Alege o imagine pentru a începe.");refresh();
     }
     void panelVisible(boolean visible){this.visible=visible;}
@@ -295,3 +315,4 @@ final class ReverseSearchPanel extends LinearLayout {
     void close(){if(closed)return;closed=true;if(accountJob!=null)accountJob.cancel(true);clear();worker.shutdownNow();}
     private void toast(String message){Toast.makeText(a,message,Toast.LENGTH_SHORT).show();}
 }
+

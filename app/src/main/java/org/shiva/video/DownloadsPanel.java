@@ -34,8 +34,8 @@ final class DownloadsPanel extends LinearLayout {
         super(a);this.a=a;manager=(DownloadManager)a.getSystemService(Context.DOWNLOAD_SERVICE);journal=new DiagnosticJournal(a);streams=StreamDownloads.get(a);
         setOrientation(VERTICAL);setBackgroundColor(BG);setPadding(dp(12),dp(10),dp(12),dp(8));
         LinearLayout header=new LinearLayout(a);header.setGravity(Gravity.CENTER_VERTICAL);addView(header);
-        TextView title=label("Descărcări",21,LIGHT);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LayoutParams(0,-2,1));
-        Button errorLog=btn("Error log");header.addView(errorLog,new LayoutParams(dp(108),dp(40)));
+        TextView title=label("Descărcări",19,LIGHT);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LayoutParams(0,-2,1));
+        ImageButton errorLog=UiIcons.button(a,R.drawable.ic_report,"Diagnostic / Error log",PANEL);header.addView(errorLog,new LayoutParams(dp(44),dp(42)));
         errorLog.setOnClickListener(v->showLog("Error log",journal.report()));
         summary=label("Se încarcă…",12,MUTED);summary.setPadding(0,dp(6),0,dp(10));addView(summary);
         scroll=new ScrollView(a);scroll.setFillViewport(true);addView(scroll,new LayoutParams(-1,0,1));
@@ -48,7 +48,7 @@ final class DownloadsPanel extends LinearLayout {
     private TextView label(String t,int size,int color){TextView v=new TextView(a);v.setText(t);v.setTextSize(size);v.setTextColor(color);return v;}
     private GradientDrawable rounded(int c){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(12));return d;}
     private Button btn(String t){
-        Button b=new Button(a);b.setText(t);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setTextSize(12);b.setBackground(rounded(BLUE));return b;
+        Button b=new Button(a);b.setText(t);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setTextSize(12);b.setMinWidth(0);b.setPadding(dp(10),0,dp(10),0);b.setBackground(UiIcons.background(a,BLUE,10));return b;
     }
     private static final class Item {
         final long id,bytes,total,time;final String title,url,mime;final int status,reason;
@@ -108,7 +108,7 @@ final class DownloadsPanel extends LinearLayout {
             row.addView(p,new LayoutParams(-1,dp(8)));
             if(j.total>0)row.addView(label(j.progressUnit.equals("%")?j.done+"%":j.done+" / "+j.total+" segmente",12,MUTED));
         }else{
-            Button action=btn(j.state.equals("Finalizat")?"Deschide video":"Detalii eroare / Copiază");
+            Button action=btn(j.state.equals("Finalizat")?"Deschide video":"Detalii eroare");UiIcons.withIcon(action,j.state.equals("Finalizat")?R.drawable.ic_external:R.drawable.ic_report);
             LayoutParams bp=new LayoutParams(-1,dp(40));bp.topMargin=dp(8);row.addView(action,bp);
             action.setOnClickListener(v->{
                 if(!j.state.equals("Finalizat")){showLog("Eroare flux",j.error);return;}
@@ -132,10 +132,10 @@ final class DownloadsPanel extends LinearLayout {
         TextView size=label(bytes(i.bytes)+(i.total>0?" / "+bytes(i.total)+(i.active()?" · "+(int)Math.min(100,Math.max(0,i.bytes*100.0/i.total))+"%":""):""),12,MUTED);
         size.setPadding(0,dp(6),0,0);row.addView(size);
         if(i.status==DownloadManager.STATUS_SUCCESSFUL&&!i.invalidContent()){
-            Button open=btn(image?"Deschide imagine":"Deschide video");LayoutParams bp=new LayoutParams(-1,dp(40));bp.topMargin=dp(8);row.addView(open,bp);
+            Button open=btn(image?"Deschide imagine":"Deschide video");UiIcons.withIcon(open,R.drawable.ic_external);LayoutParams bp=new LayoutParams(-1,dp(40));bp.topMargin=dp(8);row.addView(open,bp);
             open.setOnClickListener(v->open(i.id,image));
         }else if(i.status==DownloadManager.STATUS_FAILED||i.invalidContent()){
-            Button details=btn("Detalii eroare / Copiază");
+            Button details=btn("Detalii eroare");UiIcons.withIcon(details,R.drawable.ic_report);
             LayoutParams bp=new LayoutParams(-1,dp(40));bp.topMargin=dp(8);row.addView(details,bp);
             details.setOnClickListener(v->{if(i.invalidContent())journal.invalidContent(i.id,i.url,i.mime,i.time);else journal.failed(i.id,i.url,i.reason,i.bytes,i.total,i.time);showLog("Eroare descărcare",journal.detail(i.id));});
         }
@@ -179,4 +179,5 @@ final class DownloadsPanel extends LinearLayout {
         }catch(Exception e){Toast.makeText(a,"Fișierul nu mai este disponibil sau nu există un player compatibil.",Toast.LENGTH_LONG).show();}
     }
 }
+
 

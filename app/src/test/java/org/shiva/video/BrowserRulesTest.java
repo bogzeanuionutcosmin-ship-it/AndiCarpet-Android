@@ -13,6 +13,17 @@ public class BrowserRulesTest {
         assertNull(UrlInput.normalize("https://example.com@evil.com"));
         assertNull(UrlInput.normalize("file:///etc/password"));
     }
+    @Test public void omniboxSearchesOnlyDeliberateText(){
+        assertEquals("https://example.com/a",UrlInput.resolveAddress("example.com/a"));
+        assertEquals("https://www.google.com/search?q=android+video",UrlInput.resolveAddress("android video"));
+        assertEquals("https://www.google.com/search?q=caf%C3%A9",UrlInput.resolveAddress("café"));
+        assertNull(UrlInput.resolveAddress("javascript:alert(1)"));
+        assertNull(UrlInput.resolveAddress("https://user:pass@example.com"));
+        assertNull(UrlInput.resolveAddress("example.com broken"));
+        assertNull(UrlInput.resolveAddress("my@email.com"));
+        assertNull(UrlInput.resolveAddress("file:///etc/password"));
+        assertNull(UrlInput.resolveAddress("  "));
+    }
     @Test public void adFiltering(){
         assertTrue(AdBlockRules.blocks("pagead2.googlesyndication.com",true,false));
         assertTrue(AdBlockRules.blocks("DOUBLECLICK.NET.",true,false));

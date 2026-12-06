@@ -30,4 +30,21 @@ final class UrlInput {
             return "https"+s.substring(s.indexOf(':'));
         }catch(Exception ignored){return null;}
     }
+    /** The omnibox is explicit user input; never send malformed URLs or
+        potentially credential-bearing strings to a search provider. */
+    static String resolveAddress(String input){
+        String url=normalize(input);
+        if(url!=null)return url;
+        if(input==null)return null;
+        String s=input.trim();
+        if(s.isEmpty()||s.length()>512||s.indexOf(':')>=0||s.indexOf('/')>=0||
+                s.indexOf('\\')>=0||s.indexOf('@')>=0||s.indexOf('=')>=0||s.indexOf('?')>=0||
+                s.chars().anyMatch(Character::isISOControl))return null;
+        // A malformed domain is not a search query.
+        if(s.matches("^[^ ]*\\.[^ ]*(?: .*|$)")||s.startsWith("www."))return null;
+        if(!s.codePoints().anyMatch(Character::isLetterOrDigit))return null;
+        try{return "https://www.google.com/search?q="+java.net.URLEncoder.encode(s,"UTF-8");}
+        catch(java.io.UnsupportedEncodingException impossible){return null;}
+    }
 }
+
