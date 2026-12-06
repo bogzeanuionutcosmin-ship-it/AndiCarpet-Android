@@ -2,9 +2,13 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
+    paths: ['app/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml']
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: shiva-main-build
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,20 +21,37 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Restore persistent signing key
-        env:
-          SHIVA_KEY: ${{ secrets.SHIVA_SIGNING_KEY }}
-        run: |
-          if [ -n "$SHIVA_KEY" ]; then
-            mkdir -p ~/.android
-            printf '%s' "$SHIVA_KEY" | base64 -d > ~/.android/debug.keystore
-          fi
-      - run: gradle :app:assembleDebug
-      - run: cp app/build/outputs/apk/debug/app-debug.apk SHIVA-Video-Downloader.apk
-      - uses: actions/upload-artifact@v4
+      - name: Test and compile
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
+      - name: Upload test APK (not for permanent updates)
+        uses: actions/upload-artifact@v4
         with:
-          name: SHIVA-APK
-          path: SHIVA-Video-Downloader.apk
-      - run: gh release create shiva-${GITHUB_RUN_NUMBER} SHIVA-Video-Downloader.apk --title "SHIVA preview ${GITHUB_RUN_NUMBER}" --notes "Experimental direct video downloader; debug signed." --prerelease
+          name: SHIVA-test-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Build signed stable APK
+        id: stable
+        env:
+          SHIVA_SIGNING_KEY: ${{ secrets.SHIVA_SIGNING_KEY }}
+          SHIVA_SIGNING_PASSWORD: ${{ secrets.SHIVA_SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$SHIVA_SIGNING_KEY" ] || [ -z "$SHIVA_SIGNING_PASSWORD" ]; then
+            echo "Missing permanent signing secrets. Test APK only; stable release intentionally skipped." >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          umask 077
+          export SHIVA_KEY_FILE="$RUNNER_TEMP/shiva-signing.p12"
+          trap 'rm -f "$SHIVA_KEY_FILE"' EXIT
+          printf '%s' "$SHIVA_SIGNING_KEY" | base64 --decode > "$SHIVA_KEY_FILE"
+          gradle --no-daemon :app:assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk SHIVA-Video-Downloader.apk
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --verbose --print-certs SHIVA-Video-Downloader.apk
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Publish stable SHIVA release
+        if: steps.stable.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$((1000 + GITHUB_RUN_NUMBER))
+          gh release create "shiva-stable-$VERSION" SHIVA-Video-Downloader.apk --target "$GITHUB_SHA" --latest=false --title "SHIVA Video Downloader • $VERSION" --notes "Signed stable update. Single-screen video browser and built-in update checker. Direct video support; stream support remains experimental."

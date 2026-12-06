@@ -1,18 +1,255 @@
 package org.shiva.video;
+
 import android.app.*;
-import android.os.*;
 import android.content.*;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.view.inputmethod.*;
 import android.webkit.*;
 import android.widget.*;
-import android.view.*;
+import org.json.*;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.regex.*;
+
 public class MainActivity extends Activity {
- WebView web; EditText address; Button videos,downloadButton; Spinner sources; ArrayAdapter<String> sourceAdapter; final LinkedHashMap<String,String> found=new LinkedHashMap<>();
- void detect(String url,String mime){ if(url==null||!url.startsWith("https://"))return; String p=Uri.parse(url).getPath(); if(p==null)return; p=p.toLowerCase(Locale.ROOT); if(!(p.endsWith(".mp4")||p.endsWith(".webm")||p.endsWith(".mkv")||(mime!=null&&mime.startsWith("video/"))))return; runOnUiThread(()->{found.put(url,mime);videos.setText("Videos ("+found.size()+")"); refreshSources();}); }
- @Override public void onCreate(Bundle b){super.onCreate(b);if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(true); LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(16,48,16,24);root.setBackgroundColor(0xff101827);setContentView(root);address=new EditText(this);address.setSingleLine(true);address.setHint("https://...");root.addView(address);LinearLayout bar=new LinearLayout(this);root.addView(bar);Button go=new Button(this);go.setText("Open");bar.addView(go);videos=new Button(this);videos.setText("Videos (0)");bar.addView(videos);Button update=new Button(this);update.setText("Update");bar.addView(update);update.setOnClickListener(v->new Updater(this).check());web=new WebView(this);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));sources=new Spinner(this);sourceAdapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new ArrayList<String>());sources.setAdapter(sourceAdapter);root.addView(sources);downloadButton=new Button(this);downloadButton.setText("Download");downloadButton.setEnabled(false);root.addView(downloadButton);downloadButton.setOnClickListener(v->{int i=sources.getSelectedItemPosition();String[] urls=found.keySet().toArray(new String[0]);if(i>=0&&i<urls.length)download(urls[i]);});web.getSettings().setJavaScriptEnabled(true);web.getSettings().setDomStorageEnabled(true);web.getSettings().setAllowFileAccess(false);web.getSettings().setAllowContentAccess(false);web.setWebViewClient(new WebViewClient(){@Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req){Uri u=req.getUrl();String scheme=u.getScheme();if("https".equalsIgnoreCase(scheme))return false;if("fb".equalsIgnoreCase(scheme)&&"fullscreen_video".equals(u.getHost())){String id=u.getLastPathSegment();if(id!=null&&id.matches("[0-9]+")){String target="https://www.facebook.com/reel/"+id+"/";if(!target.equals(address.getText().toString())){v.loadUrl(target);address.setText(target);}return true;}}return true;} @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest req){detect(req.getUrl().toString(),null);return null;}});web.setDownloadListener((u,a,c,m,l)->detect(u,m));go.setOnClickListener(v->open(address.getText().toString()));videos.setOnClickListener(v->choose());String shared=getIntent().getStringExtra(Intent.EXTRA_TEXT);if(shared!=null)open(shared);}
- void open(String s){s=s.trim();if(!s.startsWith("https://")){Toast.makeText(this,"HTTPS URL required",0).show();return;}found.clear();refreshSources();videos.setText("Videos (0)");address.setText(s);web.loadUrl(s);detect(s,null);}
- void refreshSources(){if(sourceAdapter==null)return;sourceAdapter.clear();int n=0;for(String u:found.keySet()){sourceAdapter.add("Source "+(++n)+" • resolution unknown");}downloadButton.setEnabled(!found.isEmpty());}
- void choose(){String[] urls=found.keySet().toArray(new String[0]);if(urls.length==0){Toast.makeText(this,"Play a video first",0).show();return;}new AlertDialog.Builder(this).setTitle("Detected direct videos").setItems(urls,(d,i)->new AlertDialog.Builder(this).setTitle("Download video?").setMessage(urls[i]).setPositiveButton("Download",(a,b)->download(urls[i])).setNegativeButton("Cancel",null).show()).show();}
- void download(String u){try{String name=URLUtil.guessFileName(u,null,found.get(u));if(!(name.endsWith(".mp4")||name.endsWith(".webm")||name.endsWith(".mkv")))name="video.mp4";DownloadManager.Request r=new DownloadManager.Request(Uri.parse(u));r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,System.currentTimeMillis()+"_"+name);r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);r.addRequestHeader("User-Agent",web.getSettings().getUserAgentString());String cookies=CookieManager.getInstance().getCookie(u);if(cookies!=null)r.addRequestHeader("Cookie",cookies);((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(r);downloadButton.setText("Downloading…");new Handler(Looper.getMainLooper()).postDelayed(()->downloadButton.setText("Download"),2500);Toast.makeText(this,"Downloading",0).show();}catch(Exception e){Toast.makeText(this,e.getMessage(),1).show();}}
+    private static final int BG=0xff0d1421, PANEL=0xff1a2636, BLUE=0xff2563eb, LIGHT=0xffe6eefb, MUTED=0xffa5b6cb;
+    private static final Pattern URL=Pattern.compile("https://[^\\s<>]+");
+    private WebView web;
+    private EditText address;
+    private Button download, update;
+    private Spinner quality;
+    private TextView status;
+    private ProgressBar progress;
+    private ArrayAdapter<String> adapter;
+    private Updater updater;
+    private final Map<String,Source> sources=new LinkedHashMap<>();
+    private final List<Source> shown=new ArrayList<>();
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private final ExecutorService probes=new ThreadPoolExecutor(2,2,0L,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(8),new ThreadPoolExecutor.DiscardPolicy());
+    private final Set<String> probed=new HashSet<>();
+    private volatile long generation;
+    private boolean active, refreshing, followBest=true;
+    private String selectedUrl, fallbackPage;
+    private int dp(float x){return Math.round(x*getResources().getDisplayMetrics().density);}
+
+    private static final class Source {
+        final String url;
+        String mime;
+        int w,h;
+        Source(String url,String mime){this.url=url;this.mime=mime;}
+        long pixels(){return (long)w*h;}
+        String label(int index){
+            String host=Uri.parse(url).getHost();
+            return (h>0?w+" × "+h+" · ":"Rezoluție necunoscută · ")+
+                (host==null?"video":host)+" #"+index;
+        }
+    }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        LinearLayout root=new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
+        if(Build.VERSION.SDK_INT>=30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((v,insets)->{
+                android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+                v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;
+            });
+        }
+        setContentView(root);root.requestApplyInsets();
+
+        LinearLayout top=vertical();top.setPadding(dp(12),dp(8),dp(12),dp(8));root.addView(top);
+        LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(Gravity.CENTER_VERTICAL);top.addView(titleRow);
+        TextView title=label("SHIVA",23,Color.WHITE);title.setTypeface(null,Typeface.BOLD);
+        titleRow.addView(title,new LinearLayout.LayoutParams(0,dp(46),1));
+        update=button("Update",PANEL);titleRow.addView(update,new LinearLayout.LayoutParams(-2,dp(44)));
+        TextView subtitle=label("VIDEO DOWNLOADER",10,MUTED);top.addView(subtitle);
+
+        LinearLayout nav=new LinearLayout(this);nav.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(nav,new LinearLayout.LayoutParams(-1,dp(54)));
+        Button back=button("‹",PANEL);back.setContentDescription("Înapoi");nav.addView(back,new LinearLayout.LayoutParams(dp(42),dp(46)));
+        address=new EditText(this);address.setSingleLine(true);address.setTextSize(13);address.setTextColor(LIGHT);address.setHintTextColor(MUTED);
+        address.setHint("Lipește un link HTTPS…");address.setPadding(dp(12),0,dp(12),0);address.setBackground(round(PANEL,12));
+        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);
+        LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(0,dp(46),1);ap.setMargins(dp(6),0,dp(6),0);nav.addView(address,ap);
+        Button go=button("GO",BLUE);nav.addView(go,new LinearLayout.LayoutParams(dp(56),dp(46)));
+        go.setOnClickListener(v->open(address.getText().toString()));back.setOnClickListener(v->{if(web.canGoBack())web.goBack();});
+        address.setOnEditorActionListener((v,action,event)->{if(action==EditorInfo.IME_ACTION_GO){open(address.getText().toString());return true;}return false;});
+        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
+        progress.setProgressTintList(ColorStateList.valueOf(0xff60a5fa));root.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
+        web=new WebView(this);web.setBackgroundColor(BG);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+
+        LinearLayout bottom=vertical();bottom.setBackgroundColor(PANEL);bottom.setPadding(dp(12),dp(10),dp(12),dp(10));root.addView(bottom);
+        status=label("Pornește un videoclip pentru detectare",12,MUTED);bottom.addView(status);
+        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);bottom.addView(actions);
+        LinearLayout select=vertical();select.setPadding(0,dp(6),dp(8),0);actions.addView(select,new LinearLayout.LayoutParams(0,-2,1));
+        TextView resolutionTitle=label("REZOLUȚIE / SURSĂ",10,MUTED);select.addView(resolutionTitle);
+        quality=new Spinner(this,Spinner.MODE_DROPDOWN);quality.setBackground(round(BG,10));
+        adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new ArrayList<String>());
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);quality.setAdapter(adapter);
+        select.addView(quality,new LinearLayout.LayoutParams(-1,dp(46)));
+        download=button("↓ DOWNLOAD",BLUE);download.setEnabled(false);actions.addView(download,new LinearLayout.LayoutParams(dp(130),dp(52)));
+        quality.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent){}
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id){
+                if(refreshing||position<0||position>=shown.size())return;
+                String newUrl=shown.get(position).url;
+                if(!Objects.equals(selectedUrl,newUrl)){followBest=position==0;selectedUrl=newUrl;}
+            }
+        });
+        download.setOnClickListener(v->{int pos=quality.getSelectedItemPosition();if(pos>=0&&pos<shown.size())download(shown.get(pos));});
+        refreshSources();
+        configureBrowser();
+        updater=new Updater(this,update);
+        String shared=getIntent().getStringExtra(Intent.EXTRA_TEXT);
+        if(shared!=null)open(shared);
+        updater.check(false);
+    }
+
+    private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+    private GradientDrawable round(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
+    private TextView label(String t,int size,int color){TextView v=new TextView(this);v.setText(t);v.setTextSize(size);v.setTextColor(color);return v;}
+    private Button button(String text,int color){
+        Button b=new Button(this);b.setText(text);b.setTextColor(Color.WHITE);b.setTextSize(12);b.setAllCaps(false);
+        b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(8),0,dp(8),0);b.setBackground(round(color,12));return b;
+    }
+
+    private void configureBrowser(){
+        WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setMediaPlaybackRequiresUserGesture(true);s.setSupportMultipleWindows(false);
+        web.setWebChromeClient(new WebChromeClient(){
+            @Override public void onProgressChanged(WebView view,int n){progress.setProgress(n);progress.setVisibility(n<100?View.VISIBLE:View.INVISIBLE);}
+        });
+        web.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest req){
+                Uri uri=req.getUrl(); if("https".equalsIgnoreCase(uri.getScheme()))return false;
+                if(req.isForMainFrame() && "fb".equalsIgnoreCase(uri.getScheme()) && "fullscreen_video".equals(uri.getHost())){
+                    String id=uri.getLastPathSegment();
+                    if(id!=null&&id.matches("[0-9]+")){
+                        String target="https://www.facebook.com/reel/"+id+"/";
+                        if(!target.equals(fallbackPage)){fallbackPage=target;view.loadUrl(target);}
+                    }
+                }
+                return true;
+            }
+            @Override public void onPageStarted(WebView view,String url,android.graphics.Bitmap icon){
+                generation++;sources.clear();probed.clear();selectedUrl=null;followBest=true;refreshSources();
+                if(isHttps(url)){address.setText(url);detect(url,null,0,0,generation);}
+            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest req){
+                if("GET".equals(req.getMethod()))detect(req.getUrl().toString(),null,0,0,generation);
+                return null;
+            }
+        });
+        web.setDownloadListener((u,a,c,m,l)->detect(u,m,0,0,generation));
+    }
+
+    private void open(String text){
+        Matcher matcher=URL.matcher(text.trim());
+        if(!matcher.find()){toast("Introdu un link HTTPS valid.");return;}
+        String url=matcher.group();if(!isHttps(url)){toast("Link invalid.");return;}
+        fallbackPage=null;address.setText(url);
+        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
+        address.clearFocus();web.loadUrl(url);
+    }
+    private static boolean isHttps(String value){if(value==null)return false;Uri u=Uri.parse(value);return "https".equalsIgnoreCase(u.getScheme())&&u.getHost()!=null;}
+    private static boolean direct(String url,String mime){
+        if(!isHttps(url))return false;
+        String p=Uri.parse(url).getPath();if(p==null)return false;p=p.toLowerCase(Locale.ROOT);
+        if(p.endsWith(".m3u8")||p.endsWith(".mpd")||p.endsWith(".m4s")||p.endsWith(".ts"))return false;
+        return p.endsWith(".mp4")||p.endsWith(".webm")||p.endsWith(".mkv")||p.endsWith(".mov")||
+            (mime!=null&&mime.startsWith("video/")&&!mime.contains("mpegurl")&&!mime.contains("mp2t"));
+    }
+    private void detect(String url,String mime,int width,int height,long pageGeneration){
+        if(!direct(url,mime))return;
+        runOnUiThread(()->{
+            if(isDestroyed()||generation!=pageGeneration)return;
+            Source item=sources.get(url);boolean changed=false;
+            if(item==null){if(sources.size()>=60)return;item=new Source(url,mime);sources.put(url,item);changed=true;}
+            if(mime!=null)item.mime=mime;
+            if(width>0&&height>0&&(item.w!=width||item.h!=height)){item.w=width;item.h=height;changed=true;}
+            if(changed)refreshSources();
+            if(item.h==0&&probed.size()<12&&probed.add(url))probe(item,pageGeneration);
+        });
+    }
+    private void probe(Source source,long gen){
+        String url=source.url;String ua=web.getSettings().getUserAgentString();
+        String cookies=CookieManager.getInstance().getCookie(url);
+        Map<String,String> headers=new HashMap<>();headers.put("User-Agent",ua);
+        
+        probes.execute(()->{
+            if(gen!=generation)return;
+            MediaMetadataRetriever mmr=new MediaMetadataRetriever();
+            try{
+                mmr.setDataSource(url,headers);
+                String w=mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+                String h=mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+                String rot=mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+                if(w!=null&&h!=null){int width=Integer.parseInt(w),height=Integer.parseInt(h);
+                    if("90".equals(rot)||"270".equals(rot)){int tmp=width;width=height;height=tmp;}
+                    detect(url,null,width,height,gen);}
+            }catch(Exception ignored){}finally{try{mmr.release();}catch(Exception ignored){}}
+        });
+    }
+    private final Runnable scan=new Runnable(){
+        @Override public void run(){
+            if(!active)return;
+            long gen=generation;
+            web.evaluateJavascript("(function(){return Array.from(document.querySelectorAll('video')).map(v=>({url:v.currentSrc||v.src,w:v.videoWidth,h:v.videoHeight}));})()",result->{
+                if(gen!=generation||result==null)return;
+                try{JSONArray videos=new JSONArray(result);for(int i=0;i<videos.length();i++){
+                    JSONObject v=videos.getJSONObject(i);
+                    detect(v.optString("url"),"video/mp4",v.optInt("w"),v.optInt("h"),gen);
+                }}catch(Exception ignored){}
+            });
+            handler.postDelayed(this,2500);
+        }
+    };
+    private void refreshSources(){
+        if(adapter==null||download==null)return;
+        refreshing=true;
+        shown.clear();shown.addAll(sources.values());
+        shown.sort((a,b)->Long.compare(b.pixels(),a.pixels()));
+        adapter.setNotifyOnChange(false);adapter.clear();
+        if(shown.isEmpty()){adapter.add("Niciun video detectat");selectedUrl=null;}
+        else for(int i=0;i<shown.size();i++)adapter.add(shown.get(i).label(i+1));
+        int pos=0;
+        if(!followBest&&selectedUrl!=null)for(int i=0;i<shown.size();i++)if(shown.get(i).url.equals(selectedUrl)){pos=i;break;}
+        if(!shown.isEmpty())selectedUrl=shown.get(pos).url;
+        adapter.notifyDataSetChanged();quality.setSelection(pos,false);
+        quality.setEnabled(!shown.isEmpty());download.setEnabled(!shown.isEmpty());download.setAlpha(shown.isEmpty()?.45f:1f);
+        status.setText(shown.isEmpty()?"Pornește un videoclip pentru detectare":shown.size()+" surse directe • max. rezoluție cunoscută implicit");
+        refreshing=false;
+    }
+    private void download(Source source){
+        try{
+            String name=URLUtil.guessFileName(source.url,null,source.mime);
+            name=name.replaceAll("[^a-zA-Z0-9._-]","_");
+            String lower=name.toLowerCase(Locale.ROOT);
+            if(!(lower.endsWith(".mp4")||lower.endsWith(".webm")||lower.endsWith(".mkv")||lower.endsWith(".mov")))name="video.mp4";
+            DownloadManager.Request r=new DownloadManager.Request(Uri.parse(source.url));
+            r.setTitle(name);r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,System.currentTimeMillis()+"_"+name);
+            r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            r.addRequestHeader("User-Agent",web.getSettings().getUserAgentString());
+            String cookies=CookieManager.getInstance().getCookie(source.url);if(cookies!=null)r.addRequestHeader("Cookie",cookies);
+            ((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+            download.setText("Downloading…");status.setText("Descărcare pornită • Downloads");
+            handler.postDelayed(()->{if(!isDestroyed()){download.setText("↓ DOWNLOAD");}},2800);
+        }catch(Exception e){toast("Descărcarea nu a putut fi pornită.");}
+    }
+    @Override protected void onResume(){super.onResume();active=true;handler.removeCallbacks(scan);scan.run();if(updater!=null)updater.resume();}
+    @Override protected void onPause(){active=false;handler.removeCallbacks(scan);if(updater!=null)updater.pause();super.onPause();}
+    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);probes.shutdownNow();web.destroy();super.onDestroy();}
+    @Override public void onBackPressed(){if(web.canGoBack())web.goBack();else super.onBackPressed();}
+    private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
 }
