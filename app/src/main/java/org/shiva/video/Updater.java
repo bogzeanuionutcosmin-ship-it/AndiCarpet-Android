@@ -3,7 +3,8 @@ package org.shiva.video;
 import android.app.*;
 import android.content.*;
 import android.net.Uri;
-import android.widget.*;
+import android.widget.Toast;
+import java.util.function.Consumer;
 import org.json.*;
 import java.net.*;
 import java.io.*;
@@ -12,19 +13,21 @@ import java.io.*;
 final class Updater {
     private static final String API = "https://api.github.com/repos/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/releases?per_page=100";
     private final Activity a;
-    private final Button button;
+    private final Consumer<String> changed;
+    private String label="Update";
     private boolean checking,resumed;
     private long offeredVersion=-1;
     private String offeredUrl;
-    Updater(Activity activity,Button control){
-        a=activity;button=control;
-        button.setOnClickListener(v->{if(offeredUrl!=null)offer();else check(true);});
-    }
+    Updater(Activity activity,Consumer<String> changed){a=activity;this.changed=changed;}
+    String label(){return label;}
+    boolean available(){return offeredUrl!=null;}
+    void click(){if(offeredUrl!=null)offer();else check(true);}
+    private void label(String value){label=value;changed.accept(value);}
     void resume(){resumed=true;}
     void pause(){resumed=false;}
     void check(boolean interactive){
         if(checking)return;
-        checking=true;button.setText("Verific…");
+        checking=true;label("Verific…");
         new Thread(()->{
             try{
                 long current=a.getPackageManager().getPackageInfo(a.getPackageName(),0).getLongVersionCode(),best=current;
@@ -55,11 +58,11 @@ final class Updater {
                 final long version=best;final String url=selected;
                 a.runOnUiThread(()->{
                     checking=false;if(a.isDestroyed())return;
-                    offeredVersion=version;offeredUrl=url;button.setText(url==null?"Update":"Actualizare ↑");
+                    offeredVersion=version;offeredUrl=url;label(url==null?"Update":"Actualizare ↑");
                     if(interactive){if(url!=null)offer();else toast("Nu există o versiune SHIVA mai nouă.");}
                 });
             }catch(Exception e){
-                a.runOnUiThread(()->{checking=false;if(a.isDestroyed())return;button.setText("Update");if(interactive)toast("Verificarea actualizării a eșuat.");});
+                a.runOnUiThread(()->{checking=false;if(a.isDestroyed())return;label("Update");if(interactive)toast("Verificarea actualizării a eșuat.");});
             }
         },"shiva-release-check").start();
     }

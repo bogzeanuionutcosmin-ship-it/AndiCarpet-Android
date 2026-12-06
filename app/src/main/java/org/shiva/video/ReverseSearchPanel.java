@@ -29,8 +29,8 @@ final class ReverseSearchPanel extends LinearLayout {
     private final TextView photoLabel,stepLabel,instructions;
     private final Button original,mirror,all,next,clear,save,desktop;
     private final ArrayList<Button> engineButtons=new ArrayList<>();
-    private final WebView web;
-    private final String mobileAgent;
+    private WebView web;
+    private String mobileAgent;
     private SearchImage image;
     private Bitmap previewBitmap;
     private ReverseSearchPlan.Variant variant=ReverseSearchPlan.Variant.ORIGINAL;
@@ -80,6 +80,10 @@ final class ReverseSearchPanel extends LinearLayout {
         instructions=label("",12,MUTED);instructions.setPadding(0,dp(5),0,dp(3));toolbar.addView(instructions);
         Button browser=button("Deschide pagina în Browser",BG);toolbar.addView(browser,new LayoutParams(-1,dp(35)));
         browser.setOnClickListener(v->{String url=webUrl();if(validHttps(url))openBrowser.accept(url);});
+        SearchImage.cleanOld(a);refreshPhoto();
+    }
+    private void initializeWeb(){
+        if(web!=null||closed)return;
         web=new WebView(a);web.setBackgroundColor(BG);results.addView(web,new LayoutParams(-1,0,1));
         WebSettings s=web.getSettings();mobileAgent=s.getUserAgentString();
         s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);
@@ -89,6 +93,13 @@ final class ReverseSearchPanel extends LinearLayout {
         web.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest request){
                 Uri u=request.getUrl();return !"https".equalsIgnoreCase(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null;
+            }
+            @Override public boolean onRenderProcessGone(WebView w,RenderProcessGoneDetail detail){
+                if(w!=web)return true;
+                cancelUpload();results.removeView(w);w.destroy();web=null;
+                current=null;resetHistory=false;queue=Collections.emptyList();index=-1;
+                results.setVisibility(GONE);setup.setVisibility(VISIBLE);refreshPhoto();toast("Căutarea a fost oprită de WebView. Alege din nou motorul.");
+                return true;
             }
             @Override public void onPageStarted(WebView w,String url,Bitmap favicon){cancelUpload();}
             @Override public void onPageFinished(WebView w,String url){
@@ -103,7 +114,6 @@ final class ReverseSearchPanel extends LinearLayout {
                 return chooseUpload(callback,params);
             }
         });
-        SearchImage.cleanOld(a);refreshPhoto();
     }
     private int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
     private LayoutParams spacing(int w,int h,int top){LayoutParams p=new LayoutParams(w,h);p.topMargin=dp(top);return p;}
@@ -153,7 +163,7 @@ final class ReverseSearchPanel extends LinearLayout {
     }
     private void show(ReverseSearchPlan.Step step){
         if(closed||image==null||preparing)return;
-        cancelUpload();current=step;variant=step.variant;web.stopLoading();
+        initializeWeb();if(web==null)return;cancelUpload();current=step;variant=step.variant;web.stopLoading();
         setup.setVisibility(GONE);results.setVisibility(VISIBLE);
         stepLabel.setText((index>=0?"Pas "+(index+1)+"/"+queue.size()+" · ":"")+step.label());
         next.setText(index>=0&&index+1<queue.size()?"Următoarea →":"Motoare");
@@ -195,11 +205,11 @@ final class ReverseSearchPanel extends LinearLayout {
         if(dialog!=null)dialog.dismiss();if(cb!=null)cb.onReceiveValue(null);
     }
     private void backToSetup(){
-        cancelUpload();current=null;resetHistory=false;queue=Collections.emptyList();index=-1;web.stopLoading();web.loadUrl("about:blank");results.setVisibility(GONE);setup.setVisibility(VISIBLE);refreshPhoto();
+        cancelUpload();current=null;resetHistory=false;queue=Collections.emptyList();index=-1;if(web!=null){web.stopLoading();web.loadUrl("about:blank");}results.setVisibility(GONE);setup.setVisibility(VISIBLE);refreshPhoto();
     }
     boolean back(){
         if(results.getVisibility()!=VISIBLE)return false;
-        if(!resetHistory&&web.canGoBack()){web.goBack();return true;}backToSetup();return true;
+        if(web!=null&&!resetHistory&&web.canGoBack()){web.goBack();return true;}backToSetup();return true;
     }
     void panelVisible(boolean show){visible=show;if(!show)cancelUpload();}
     private void saveCopy(){
@@ -223,6 +233,6 @@ final class ReverseSearchPanel extends LinearLayout {
     }
     private void toast(String message){if(!closed)Toast.makeText(a,message,Toast.LENGTH_LONG).show();}
     void close(){
-        closed=true;importGeneration++;cancelUpload();worker.shutdown();if(image!=null){image.close();image=null;}if(previewBitmap!=null){preview.setImageDrawable(null);previewBitmap.recycle();previewBitmap=null;}web.destroy();
+        closed=true;importGeneration++;cancelUpload();worker.shutdown();if(image!=null){image.close();image=null;}if(previewBitmap!=null){preview.setImageDrawable(null);previewBitmap.recycle();previewBitmap=null;}if(web!=null){web.destroy();web=null;}
     }
 }

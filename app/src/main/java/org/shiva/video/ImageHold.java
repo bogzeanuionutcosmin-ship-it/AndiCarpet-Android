@@ -9,6 +9,7 @@ import java.util.*;
 /** A native two-second hold, not a script-injected download trigger. */
 final class ImageHold {
     interface Callback {void selected(ImageSource.Candidate image);}
+    interface LinkCallback {void selected(String url);}
     private final WebView web;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Callback callback;
@@ -17,9 +18,13 @@ final class ImageHold {
     private boolean down,consumed,closed;
     private long epoch;
     private final Runnable trigger=()->findImage();
-    ImageHold(WebView web,Callback callback){
+    ImageHold(WebView web,Callback callback,LinkCallback link){
         this.web=web;this.callback=callback;slop=ViewConfiguration.get(web.getContext()).getScaledTouchSlop()*1.5f;
-        web.setOnLongClickListener(v->{WebView.HitTestResult h=web.getHitTestResult();return h!=null&&(h.getType()==WebView.HitTestResult.IMAGE_TYPE||h.getType()==WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE);});
+        web.setOnLongClickListener(v->{
+            WebView.HitTestResult h=web.getHitTestResult();if(h==null)return false;
+            if(h.getType()==WebView.HitTestResult.SRC_ANCHOR_TYPE&&BrowserSession.safeUrl(h.getExtra())){invalidate();link.selected(h.getExtra());return true;}
+            return h.getType()==WebView.HitTestResult.IMAGE_TYPE||h.getType()==WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE;
+        });
         web.setOnTouchListener((v,e)->{
             switch(e.getActionMasked()){
                 case MotionEvent.ACTION_DOWN:
@@ -36,7 +41,8 @@ final class ImageHold {
         });
     }
     void cancel(){down=false;handler.removeCallbacks(trigger);}
-    void close(){closed=true;cancel();}
+    void invalidate(){cancel();epoch++;consumed=false;}
+    void close(){closed=true;invalidate();}
     private void findImage(){
         if(!down||closed||web.getWidth()==0||web.getHeight()==0)return;
         long gesture=epoch;String page=web.getUrl();

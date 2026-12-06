@@ -1,0 +1,44 @@
+package org.shiva.video;
+import org.junit.Test;
+import static org.junit.Assert.*;
+import java.util.*;
+
+public class BrowserSessionTest {
+    @Test public void parallelIndependentTabsAndClose(){
+        BrowserSession s=new BrowserSession();BrowserSession.Page first=s.selected();
+        assertTrue(s.navigate(first,"https://example.com/one",true));s.rename(first,"One");
+        BrowserSession.Page second=s.add("https://example.org/two");s.rename(second,"Two");
+        assertSame(second,s.selected());assertEquals(2,s.pages().size());
+        assertTrue(s.select(first));assertEquals("One",first.label());assertEquals("https://example.org/two",second.url);
+        s.close(second);assertSame(first,s.selected());
+        s.close(first);assertEquals(1,s.pages().size());assertEquals("",s.selected().url);
+    }
+    @Test public void restoreOrderSelectedAndBookmarks(){
+        BrowserSession s=new BrowserSession();BrowserSession.Page a=s.selected();s.navigate(a,"https://example.com/a",true);s.rename(a,"A");
+        BrowserSession.Page b=s.add("https://example.com/b");s.rename(b,"B");BrowserSession.Page c=s.add("");
+        s.select(b);s.bookmark(a.url,a.title);s.bookmark(b.url,b.title);
+        BrowserSession copy=new BrowserSession();copy.restore(new ArrayList<>(s.pages()),s.selected().id,new ArrayList<>(s.bookmarks()));
+        assertEquals(Arrays.asList("A","B","Tab nou"),Arrays.asList(copy.pages().get(0).label(),copy.pages().get(1).label(),copy.pages().get(2).label()));
+        assertEquals(b.id,copy.selected().id);assertEquals(2,copy.bookmarks().size());assertEquals(a.url,copy.bookmarks().get(1).url);
+        assertEquals(c.id,copy.pages().get(2).id);
+    }
+    @Test public void bookmarksDeduplicateAndRemove(){
+        BrowserSession s=new BrowserSession();assertTrue(s.bookmark("https://example.com/a","First"));assertTrue(s.bookmark("https://example.com/a","New title"));
+        assertEquals(1,s.bookmarks().size());assertEquals("New title",s.bookmarks().get(0).title);
+        assertTrue(s.removeBookmark(s.bookmarks().get(0)));assertTrue(s.bookmarks().isEmpty());
+    }
+    @Test public void capAndInvalidUrls(){
+        BrowserSession s=new BrowserSession();
+        for(int i=1;i<BrowserSession.MAX_TABS;i++)assertNotNull(s.add("https://example.org/"+i));
+        assertNull(s.add("https://example.org/overflow"));
+        assertFalse(s.bookmark("file:///data/local.txt","bad"));assertFalse(s.bookmark("https://user:pass@example.com/","bad"));
+        assertFalse(s.navigate(s.selected(),"javascript:alert(1)",true));assertFalse(BrowserSession.safeUrl("http://example.org/"));
+        BrowserSession clean=new BrowserSession();clean.restore(Collections.singletonList(new BrowserSession.Page("bad","https://example.com","bad")),"bad",null);
+        assertEquals("",clean.selected().url);
+    }
+    @Test public void routeChangesResetStaleTitle(){
+        BrowserSession s=new BrowserSession();BrowserSession.Page p=s.selected();
+        s.navigate(p,"https://example.com/a",true);s.rename(p,"A");s.navigate(p,"https://example.com/b",true);
+        assertEquals("example.com",p.label());assertFalse(s.rename(p,""));
+    }
+}
