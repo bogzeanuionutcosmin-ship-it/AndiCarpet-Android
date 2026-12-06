@@ -49,7 +49,17 @@ jobs:
           test -x "$emulator_bin"
           "$emulator_bin" -version
           echo "::group::Create AVD and start ADB"
-          echo no | timeout --kill-after=5s 60s avdmanager create avd --force --name shiva-probe --package 'system-images;android-35;google_apis;x86_64'
+          # Use one explicit directory for both Java SDK tools and the native emulator.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/shiva-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | timeout --kill-after=5s 60s avdmanager create avd --force --name shiva-probe --path "$ANDROID_AVD_HOME/shiva-probe.avd" --package 'system-images;android-35;google_apis;x86_64'
+          timeout --kill-after=3s 15s avdmanager list avd
+          ls -la "$ANDROID_AVD_HOME"
+          test -f "$ANDROID_AVD_HOME/shiva-probe.ini"
+          test -f "$ANDROID_AVD_HOME/shiva-probe.avd/config.ini"
+          timeout --kill-after=3s 15s "$emulator_bin" -list-avds | grep -Fx shiva-probe
           timeout --kill-after=5s 15s adb start-server
           echo "::endgroup::"
           "$emulator_bin" -avd shiva-probe -port 5554 -accel on -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
@@ -58,7 +68,9 @@ jobs:
             local rc=$?
             if [[ "$rc" != 0 ]]; then
               timeout --kill-after=3s 10s adb devices -l || true
-              timeout --kill-after=3s 10s adb -s emulator-5554 logcat -d -t 300 || true
+              if [[ "$(timeout --kill-after=2s 5s adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]]; then
+                timeout --kill-after=3s 10s adb -s emulator-5554 logcat -d -t 300 || true
+              fi
               tail -100 "$RUNNER_TEMP/emulator.log" || true
             fi
             timeout --kill-after=3s 10s adb -s emulator-5554 emu kill || true
