@@ -93,4 +93,22 @@ The HTTP regression and real desktop Firefox persistent-profile navigation
 passed locally. The initial two stock Android runs failed before visiting the
 site: first the first-run terms screen, then the optional default-browser role
 chooser. The updated UI driver explicitly declines that dialog only on its
-fresh disposable test emulator. Real Android success is still required.
+fresh disposable test emulator. Stock Firefox Android run `47675965733`
+subsequently passed the native and redirect fixture checks.
+
+## Provider popup return regression (synthetic only)
+
+Some sign-in sites open a provider window rather than redirecting the site's
+existing tab. The local fixture now also tests a user-initiated `window.open`,
+the provider approval and a server-bound one-time callback, then a same-origin
+completion page that sends a fixed, non-secret message to its opener and closes.
+The opener validates message origin and source, reloads normally, and must
+receive an authenticated first-party response. The Android driver requires the
+original site to become visibly authenticated without another VIEW intent or
+manual navigation. This distinguishes working popup return from silently
+opening a separately authenticated tab. Ordinary background-tab preferences
+must not block explicitly initiated provider interaction during a future port.
+The HTTP rejection and callback checks pass locally; the added popup UI case
+requires its own browser runtime result. The already-running preview workflow
+uses the earlier fixture revision, so its successful result would not by itself
+validate this new popup case. No production application changes or Google tests.

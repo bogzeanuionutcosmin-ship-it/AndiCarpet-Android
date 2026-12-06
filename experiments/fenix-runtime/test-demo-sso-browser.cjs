@@ -38,6 +38,20 @@ async function main(){
     assert.ok(events.some(e=>e.route==='/sso/callback' && e.status===303));
     assert.ok(!events.some(e=>e.route==='/login'));
     console.log('PASS '+kind+' desktop: cross-site redirect, same browser session, second tab, persistent profile without direct login.');
+    await restored.getByRole('button',{name:'End fixture session'}).click();
+    await restored.getByRole('heading',{name:'Fixture signed out'}).waitFor();
+    const mark=events.length;
+    const [popup]=await Promise.all([restored.waitForEvent('popup'), restored.getByRole('button',{name:'Connect in demo sign-in window'}).click()]);
+    await popup.getByRole('button',{name:'Approve demo connection'}).waitFor();
+    assert.equal(new URL(popup.url()).origin,PROVIDER);
+    const closed=popup.waitForEvent('close');
+    await popup.getByRole('button',{name:'Approve demo connection'}).click();
+    await closed;
+    await restored.getByRole('heading',{name:'Fixture session active'}).waitFor();
+    assert.equal(restored.url(),SITE+'/watch');
+    assert.ok(events.slice(mark).some(e=>e.route==='/sso/popup-complete' && e.authorized && e.status===200));
+    assert.ok(events.slice(mark).some(e=>e.route==='/watch' && e.authorized && e.status===200));
+    console.log('PASS '+kind+' desktop: demo provider popup closes and original opener authenticates without manual navigation.');
   }finally{await ctx?.close();server.closeAllConnections();await new Promise(r=>server.close(r));await fs.rm(profile,{recursive:true,force:true});}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

@@ -39,6 +39,28 @@ test('demo cross-site SSO requires state cookie and one-time code and returns si
     assert.equal((await request(start.headers.location,{method:'POST'})).status,400);
     assert.equal((await request(PROVIDER+'/watch',{cookie})).status,404);
     const logout=await request(SITE+'/sso/logout',{method:'POST',cookie});assert.equal(logout.status,303);assert.match(logout.headers['set-cookie'][0],/Max-Age=0/);
+    // The popup transaction has its own server-bound completion destination.
+    // Unauthenticated or wrong-host visits to the completion page cannot work.
+    assert.equal((await request(SITE+'/sso/popup-complete')).status,400);
+    assert.equal((await request(PROVIDER+'/sso/popup-complete',{cookie})).status,400);
+    const page=await request(SITE+'/watch');
+    assert.match(page.body,/window\.open\("\/sso\/popup-start"/);
+    assert.match(page.body,/e\.source===popup&&e\.origin===location\.origin/);
+    const popupStart=await request(SITE+'/sso/popup-start');
+    assert.equal(popupStart.status,303);
+    const popupCookie=popupStart.headers['set-cookie'][0].split(';')[0];
+    const popupApproval=await request(popupStart.headers.location,{method:'POST'});
+    assert.equal(popupApproval.status,303);
+    assert.equal((await request(popupApproval.headers.location,{cookie:stateCookie})).status,400);
+    const popupCallback=await request(popupApproval.headers.location,{cookie:popupCookie});
+    assert.equal(popupCallback.status,303);
+    assert.equal(popupCallback.headers.location,SITE+'/sso/popup-complete');
+    const popupSession=popupCallback.headers['set-cookie'][0].split(';')[0];
+    const complete=await request(popupCallback.headers.location,{cookie:popupSession});
+    assert.equal(complete.status,200);
+    assert.match(complete.body,/window\.opener\.postMessage\("shiva-fixture-login-complete",location\.origin\);window\.close\(\)/);
+    assert.match((await request(SITE+'/watch',{cookie:popupSession})).body,/Fixture session active/);
+    assert.equal((await request(popupApproval.headers.location,{cookie:popupCookie})).status,400);
     assert.doesNotMatch(JSON.stringify(events),/[a-f0-9]{48}|state=|code=|shiva_fenix_fixture/);
   } finally {server.closeAllConnections();await new Promise(r=>server.close(r));}
 });

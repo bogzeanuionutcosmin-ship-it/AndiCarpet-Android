@@ -184,6 +184,19 @@ def main():
         await_event(args.event_file, '/watch', True, after=mark)
         assert len([e for e in events(args.event_file) if e['route'] == '/login']) == 1
         print('PASS: synthetic external-provider session shared across tabs and retained after browser restart', flush=True)
+        # A provider window must return to the actual opener. A later manual VIEW
+        # intent would mask the very integration failure this case is testing.
+        wait_label(('End fixture session',), press=True)
+        wait_label(('Fixture signed out',))
+        mark = len(events(args.event_file))
+        wait_label(('Connect in demo sign-in window',), press=True)
+        await_event(args.event_file, '/sso/popup-start', False, status=303, after=mark)
+        wait_label(('Approve demo connection',), press=True)
+        await_event(args.event_file, '/sso/callback', False, status=303, after=mark)
+        await_event(args.event_file, '/sso/popup-complete', True, after=mark)
+        wait_label(('Fixture session active',))
+        await_event(args.event_file, '/watch', True, after=mark)
+        print('PASS: synthetic external-provider popup closes and original site authenticates without manual navigation', flush=True)
     except Exception:
         try:
             (args.output / 'failure-ui.xml').write_text(ET.tostring(screen(), encoding='unicode'))

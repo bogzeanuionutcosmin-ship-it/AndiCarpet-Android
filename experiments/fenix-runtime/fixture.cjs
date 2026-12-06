@@ -27,7 +27,7 @@ function createFixture(mediaDir, record = () => {}, ssoConfig = null) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       const content = authorized
         ? `<h1>Fixture session active</h1><p>Local test, no real account.</p><a href="/second" target="_blank" rel="noopener">Open second fixture tab</a><p><a href="${media}" download>Download fixture 2160p</a></p>${sso ? '<form action="/sso/logout" method="post"><button>End fixture session</button></form>' : ''}`
-        : '<h1>Fixture signed out</h1><form action="/login" method="post"><button>Start fixture session</button></form>' + (sso ? '<p><a href="/sso/start">Continue with demo identity provider</a></p>' : '');
+        : '<h1>Fixture signed out</h1><form action="/login" method="post"><button>Start fixture session</button></form>' + (sso ? '<p><a href="/sso/start">Continue with demo identity provider</a></p><p><button id="demo-popup">Connect in demo sign-in window</button></p><script>let popup=null;document.getElementById("demo-popup").addEventListener("click",()=>{popup=window.open("/sso/popup-start","demo-fixture-sign-in","popup,width=420,height=600");});window.addEventListener("message",e=>{if(popup&&e.source===popup&&e.origin===location.origin&&e.data==="shiva-fixture-login-complete"){location.reload();}});</script>' : '');
       return res.end('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SHIVA Fenix runtime fixture</title><style>body{font:16px sans-serif;padding:8px}button,a{display:inline-block;padding:8px}h1{font-size:21px}p{margin:8px 0}</style><body>' + content + '</body></html>');
     }
     if (req.url === media) {

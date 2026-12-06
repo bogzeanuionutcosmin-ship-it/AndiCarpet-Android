@@ -4,7 +4,7 @@ const { randomBytes } = require('node:crypto');
 const SESSION = 'shiva_fenix_fixture=demo; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax';
 const STATE_COOKIE = 'shiva_fenix_fixture_state';
 const EXPIRED_STATE = STATE_COOKIE + '=; Path=/sso; Max-Age=0; HttpOnly; SameSite=Lax';
-const routes = new Set(['/sso/start', '/sso/authorize', '/sso/callback', '/sso/logout']);
+const routes = new Set(['/sso/start', '/sso/popup-start', '/sso/authorize', '/sso/callback', '/sso/popup-complete', '/sso/logout']);
 const token = () => randomBytes(24).toString('hex');
 const validToken = x => typeof x === 'string' && /^[a-f0-9]{48}$/.test(x);
 
@@ -27,15 +27,23 @@ function createDemoSso(siteOrigin, providerOrigin) {
       const expectedHost = route === '/sso/authorize' ? provider.host : site.host;
       if (req.headers.host !== expectedHost) { reject(res); return true; }
       for (const [state, txn] of transactions) if (txn.expiry <= Date.now()) transactions.delete(state);
-      if (route === '/sso/start' && req.method === 'GET' && !url.search) {
+      if ((route === '/sso/start' || route === '/sso/popup-start') && req.method === 'GET' && !url.search) {
         if (transactions.size >= 64) { res.writeHead(429); res.end(); return true; }
         const state = token();
-        transactions.set(state, {expiry: Date.now() + 180_000, code: null});
+        transactions.set(state, {expiry: Date.now() + 180_000, code: null, popup: route === '/sso/popup-start'});
         redirect(res, provider.origin + '/sso/authorize?state=' + state, STATE_COOKIE + '=' + state + '; Path=/sso; Max-Age=180; HttpOnly; SameSite=Lax');
         return true;
       }
       if (route === '/sso/logout' && req.method === 'POST' && !url.search) {
         redirect(res, site.origin + '/watch', ['shiva_fenix_fixture=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax', EXPIRED_STATE]);
+        return true;
+      }
+      if (route === '/sso/popup-complete' && req.method === 'GET' && !url.search) {
+        if (!(req.headers.cookie || '').split(/;\s*/).includes(SESSION.split(';')[0])) { reject(res); return true; }
+        res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'});
+        // A test notification, not credentials or tokens. The original site reloads
+        // and must demonstrate the browser-owned session using a normal request.
+        res.end('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Demo connection complete</title><body><h1>Demo connection complete</h1><p>If this window stays open, close it and return to the original tab.</p><script>if(window.opener){window.opener.postMessage("shiva-fixture-login-complete",location.origin);window.close();}</script></body></html>');
         return true;
       }
       const state = url.searchParams.get('state');
@@ -58,7 +66,7 @@ function createDemoSso(siteOrigin, providerOrigin) {
         const browserState = (req.headers.cookie || '').split(/;\s*/).includes(STATE_COOKIE + '=' + state);
         if (validToken(code) && code === txn.code && browserState) {
           transactions.delete(state);
-          redirect(res, site.origin + '/watch', [SESSION, EXPIRED_STATE]);
+          redirect(res, site.origin + (txn.popup ? '/sso/popup-complete' : '/watch'), [SESSION, EXPIRED_STATE]);
           return true;
         }
       }
