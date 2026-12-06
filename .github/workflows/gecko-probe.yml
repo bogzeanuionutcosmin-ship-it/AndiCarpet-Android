@@ -25,11 +25,11 @@ jobs:
       - name: Install Linux emulator runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libpulse0 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6
+          sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6
           emulator_bin="$ANDROID_HOME/emulator/emulator"
           test -x "$emulator_bin"
-          missing="$(ldd "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64" | grep 'not found' || true)"
-          if [[ -n "$missing" ]]; then printf '%s\n' "$missing"; exit 1; fi
+          # The emulator launcher configures bundled Qt/engine library paths itself.
+          # Running ldd directly on the qemu executable omits those paths.
           "$emulator_bin" -version
       - name: Validate fixture extension
         run: |
