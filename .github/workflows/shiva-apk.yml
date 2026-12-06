@@ -41,16 +41,16 @@ jobs:
           umask 077
           export SHIVA_KEY_FILE="$RUNNER_TEMP/shiva-release.p12"
           trap 'rm -f "$SHIVA_KEY_FILE"' EXIT
-          ENCRYPTED=signing/shiva-release.p12.gpg
+          ENCRYPTED=signing/shiva-release.p12.enc
           if [ -f "$ENCRYPTED" ]; then
-            printf '%s\n' "$SHIVA_SIGNING_MASTER" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --output "$SHIVA_KEY_FILE" --decrypt "$ENCRYPTED"
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -pass env:SHIVA_SIGNING_MASTER -in "$ENCRYPTED" -out "$SHIVA_KEY_FILE"
           else
             # The first build creates a dedicated private key. Only encrypted ciphertext is committed.
             git fetch origin main
             test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
             keytool -genkeypair -storetype PKCS12 -keystore "$SHIVA_KEY_FILE" -storepass:env SHIVA_SIGNING_MASTER -keypass:env SHIVA_SIGNING_MASTER -alias shiva -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=SHIVA Video Downloader"
             mkdir -p signing
-            printf '%s\n' "$SHIVA_SIGNING_MASTER" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 --output "$ENCRYPTED" "$SHIVA_KEY_FILE"
+            openssl enc -e -aes-256-cbc -salt -pbkdf2 -iter 600000 -md sha256 -pass env:SHIVA_SIGNING_MASTER -in "$SHIVA_KEY_FILE" -out "$ENCRYPTED"
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add "$ENCRYPTED"
