@@ -1,0 +1,2 @@
+# Public development key
+This key is intentionally public, disposable and for the SHIVA **personal test package only** (`org.shiva.video.personal`). It is not a private production signing key or a credential for any account. Anyone can sign an APK with it. Never use it to sign a production application or any package with sensitive data. Install updates only from the official repository. Do not regenerate this key for ordinary builds, or installed test applications will stop accepting updates.

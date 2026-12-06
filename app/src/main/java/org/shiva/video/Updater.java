@@ -23,7 +23,7 @@ final class Updater {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean checking, resumed, installing, validating;
     private long offeredVersion = -1;
-    private String offeredUrl;
+    private String offeredUrl, offeredDigest;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!resumed) return;
@@ -57,7 +57,7 @@ final class Updater {
         new Thread(() -> {
             try {
                 long current = installed(), best = current;
-                String link = null;
+                String link = null, digest = null;
                 HttpURLConnection c = (HttpURLConnection)new URL(API).openConnection();
                 c.setConnectTimeout(12000); c.setReadTimeout(12000);
                 c.setRequestProperty("Accept", "application/vnd.github+json");
@@ -80,20 +80,21 @@ final class Updater {
                     for(int j=0;j<assets.length();j++) {
                         JSONObject asset=assets.getJSONObject(j);
                         String candidate=asset.optString("browser_download_url");
-                        if(ReleasePolicy.accepts(tag,asset.optString("name"),candidate,best)) {
-                            best=ReleasePolicy.version(tag); link=candidate;
+                        String hash=asset.optString("digest");
+                        if(ReleasePolicy.accepts(tag,asset.optString("name"),candidate,best) && hash.matches("sha256:[0-9a-fA-F]{64}")) {
+                            best=ReleasePolicy.version(tag); link=candidate; digest=hash.substring(7).toLowerCase(Locale.ROOT);
                         }
                     }
                 }
-                final long version=best; final String target=link;
+                final long version=best; final String target=link, expectedDigest=digest;
                 a.runOnUiThread(() -> {
                     checking=false;
                     if(a.isDestroyed()) return;
-                    offeredVersion=version; offeredUrl=target;
+                    offeredVersion=version; offeredUrl=target; offeredDigest=expectedDigest;
                     refresh();
                     if(interactive) {
                         if(target!=null) offer();
-                        else toast("Nu există o versiune SHIVA stabilă mai nouă.");
+                        else toast("Nu există o versiune SHIVA mai nouă.");
                     }
                 });
             } catch(Exception e) {
@@ -132,7 +133,7 @@ final class Updater {
             req.setDestinationInExternalFilesDir(a,Environment.DIRECTORY_DOWNLOADS,"shiva-updates/"+dest.getName());
             req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             long id=dm.enqueue(req);
-            prefs.edit().putLong("id",id).putLong("version",offeredVersion).apply();
+            prefs.edit().putLong("id",id).putLong("version",offeredVersion).putString("sha256",offeredDigest).apply();
             offeredUrl=null; refresh();
         } catch(Exception e) { toast("Nu s-a putut porni actualizarea."); }
     }
@@ -165,6 +166,8 @@ final class Updater {
         new Thread(()->{
             try {
                 File apk=file(version);
+                String expected=prefs.getString("sha256","");
+                if(!expected.equals(sha256(apk)))throw new SecurityException("Checksum mismatch");
                 PackageManager pm=a.getPackageManager();
                 PackageInfo current=pm.getPackageInfo(a.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES);
                 PackageInfo next=pm.getPackageArchiveInfo(apk.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
@@ -195,6 +198,11 @@ final class Updater {
             }
         },"shiva-verify-update").start();
     }
-    private void clear(){long id=prefs.getLong("id",-1);if(id!=-1)dm.remove(id);prefs.edit().remove("id").remove("version").apply();}
+    private static String sha256(File f)throws Exception{
+        java.security.MessageDigest md=java.security.MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new FileInputStream(f)){byte[] b=new byte[32768];int n;while((n=in.read(b))!=-1)md.update(b,0,n);}
+        StringBuilder out=new StringBuilder();for(byte b:md.digest())out.append(String.format(Locale.ROOT,"%02x",b&0xff));return out.toString();
+    }
+    private void clear(){long id=prefs.getLong("id",-1);if(id!=-1)dm.remove(id);prefs.edit().remove("id").remove("version").remove("sha256").apply();}
     private void toast(String message){Toast.makeText(a,message,Toast.LENGTH_LONG).show();}
 }

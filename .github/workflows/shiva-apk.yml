@@ -2,7 +2,7 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml']
+    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -21,37 +21,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Test and compile
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
-      - name: Upload test APK (not for permanent updates)
-        uses: actions/upload-artifact@v4
-        with:
-          name: SHIVA-test-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-      - name: Build signed stable APK
-        id: stable
-        env:
-          SHIVA_SIGNING_KEY: ${{ secrets.SHIVA_SIGNING_KEY }}
-          SHIVA_SIGNING_PASSWORD: ${{ secrets.SHIVA_SIGNING_PASSWORD }}
+      - name: Test and compile personal APK
+        run: gradle --no-daemon :app:testReleaseUnitTest :app:assembleRelease --stacktrace
+      - name: Verify APK
         run: |
-          if [ -z "$SHIVA_SIGNING_KEY" ] || [ -z "$SHIVA_SIGNING_PASSWORD" ]; then
-            echo "Missing permanent signing secrets. Test APK only; stable release intentionally skipped." >> "$GITHUB_STEP_SUMMARY"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          umask 077
-          export SHIVA_KEY_FILE="$RUNNER_TEMP/shiva-signing.p12"
-          trap 'rm -f "$SHIVA_KEY_FILE"' EXIT
-          printf '%s' "$SHIVA_SIGNING_KEY" | base64 --decode > "$SHIVA_KEY_FILE"
-          gradle --no-daemon :app:assembleRelease --stacktrace
           cp app/build/outputs/apk/release/app-release.apk SHIVA-Video-Downloader.apk
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
           "$APKSIGNER" verify --verbose --print-certs SHIVA-Video-Downloader.apk
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-      - name: Publish stable SHIVA release
-        if: steps.stable.outputs.ready == 'true'
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SHIVA-APK
+          path: SHIVA-Video-Downloader.apk
+      - name: Publish personal SHIVA release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$((1000 + GITHUB_RUN_NUMBER))
-          gh release create "shiva-stable-$VERSION" SHIVA-Video-Downloader.apk --target "$GITHUB_SHA" --latest=false --title "SHIVA Video Downloader • $VERSION" --notes "Signed stable update. Single-screen video browser and built-in update checker. Direct video support; stream support remains experimental."
+          gh release create "shiva-personal-$VERSION" SHIVA-Video-Downloader.apk --target "$GITHUB_SHA" --latest=false --title "SHIVA Video Downloader • $VERSION" --notes "Personal test build. Built-in updates; fixed public test certificate (not suitable for production). Install only from this repository."
