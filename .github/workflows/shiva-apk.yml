@@ -2,7 +2,7 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs']
+    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs']
   workflow_dispatch:
 permissions:
   contents: write
@@ -36,7 +36,8 @@ jobs:
           SHINE=app/src/main/cpp/shine/src/lib
           cc -O2 -fsigned-char -fwrapv -DSHINE_NO_ENVIRONMENT -I "$SHINE" "$SHINE"/*.c tools/test-shine.c -lm -o "$RUNNER_TEMP/test-shine"
           "$RUNNER_TEMP/test-shine" "$RUNNER_TEMP/shiva-smoke.mp3"
-          ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 "$RUNNER_TEMP/shiva-smoke.mp3" | grep -Fx mp3
+          python3 tools/test-mp3-header.py "$RUNNER_TEMP/shiva-smoke.mp3"
+          if command -v ffprobe >/dev/null; then ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 "$RUNNER_TEMP/shiva-smoke.mp3" | grep -Fx mp3; fi
       - name: Validate media observation script
         run: |
           node --check app/src/main/assets/media_observation.js
