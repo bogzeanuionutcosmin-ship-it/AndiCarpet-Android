@@ -16,7 +16,9 @@ final class StreamDownloads {
     static final class Job {
         final String id,title;
         volatile String state="În așteptare",error="",uri="",mime="video/mp4";
-        volatile int done,total;
+        volatile int done,total,httpStatus;
+        // Tab identity is in-memory only; no page URL or authentication state is persisted.
+        String pageId="",pageKey="";
         volatile String progressUnit="segmente";
         volatile long bytes;
         volatile boolean paused,cancelled;
@@ -33,7 +35,7 @@ final class StreamDownloads {
         }
         synchronized void togglePause(){if(!pauseAllowed||!active()||state.equals("Se asamblează")||state.equals("Se convertește"))return;paused=!paused;state=paused?"În pauză":"Se descarcă";notifyAll();}
         synchronized void cancel(){cancelled=true;paused=false;notifyAll();}
-        String fingerprint(){return id+"|"+state+"|"+done+"|"+total+"|"+bytes+"|"+error+"|"+paused;}
+        String fingerprint(){return id+"|"+state+"|"+done+"|"+total+"|"+bytes+"|"+error+"|"+paused+"|"+httpStatus;}
     }
     private static StreamDownloads singleton;
     static synchronized StreamDownloads get(Context context){if(singleton==null)singleton=new StreamDownloads(context.getApplicationContext());return singleton;}
@@ -75,11 +77,11 @@ final class StreamDownloads {
         persist();
         j.task=executor.submit(operation);return true;
     }
-    synchronized boolean enqueue(StreamManifest.Variant v,String agent,boolean audioOnly){
+    synchronized boolean enqueue(StreamManifest.Variant v,String agent,String ref,boolean audioOnly,String pageId,String pageKey){
         String id=UUID.randomUUID().toString();
         Job j=new Job(id,(audioOnly?"MP3 · ":v.label+" · ")+(v.height>0?v.height+"p · ":"")+id.substring(0,8));
-        j.pauseAllowed=true;j.audioOnly=audioOnly;j.sourceKey=MediaLibrary.hash(v.url+"|"+v.height+"|"+audioOnly);
-        return submit(j,()->run(j,v,agent));
+        j.pauseAllowed=true;j.audioOnly=audioOnly;j.sourceKey=MediaLibrary.hash(v.url+"|"+v.height+"|"+audioOnly);j.pageId=pageId;j.pageKey=pageKey;
+        return submit(j,()->run(j,v,agent,ref));
     }
     synchronized boolean enqueueYouTube(YouTubeFormats.Choice choice,boolean audioOnly){
         String id=UUID.randomUUID().toString();Job j=new Job(id,choice.title+(audioOnly?" · MP3":" · "+choice.video.height+"p · YouTube"));
@@ -88,10 +90,13 @@ final class StreamDownloads {
         return submit(j,()->runYouTube(j,choice));
     }
     synchronized boolean enqueueDirect(String url,String agent,String ref,String title,String mime,boolean audioOnly){
+        return enqueueDirect(url,agent,ref,title,mime,audioOnly,"","");
+    }
+    synchronized boolean enqueueDirect(String url,String agent,String ref,String title,String mime,boolean audioOnly,String pageId,String pageKey){
         if(!BrowserSession.safeUrl(url))return false;
         String id=UUID.randomUUID().toString();Job j=new Job(id,title+(audioOnly?" · MP3":""));
         j.progressUnit="%";j.total=100;j.pauseAllowed=true;j.audioOnly=audioOnly;j.mime=mime;
-        j.sourceKey=MediaLibrary.hash(url+"|"+audioOnly);
+        j.sourceKey=MediaLibrary.hash(url+"|"+audioOnly);j.pageId=pageId;j.pageKey=pageKey;
         return submit(j,()->runDirect(j,url,agent,ref,title,mime));
     }
     synchronized boolean enqueueExport(Uri uri,String title,String mime,long start,long end,int height,boolean audioOnly){
@@ -158,6 +163,7 @@ final class StreamDownloads {
     private void fail(Job j,String kind,String url,Throwable error){
         if(j.cancelled){j.state="Eșuat";return;}
         String reason=error instanceof StreamManifest.Unsupported?error.getMessage():error instanceof IOException?redactError(error):"Transfer sau conversie eșuată ("+error.getClass().getSimpleName()+").";
+        if(error instanceof StreamManifest.Unsupported){int code=((StreamManifest.Unsupported)error).httpCode;j.httpStatus=code;if(code>0)reason=DownloadError.describe(code)+". "+DownloadError.suggestion(code);}
         j.error=reason;j.state="Eșuat";journal.event(kind,url,reason,"Verifică sesiunea, spațiul liber, folderul și compatibilitatea media. Reîncarcă pagina dacă sursa a expirat.");
     }
     private static String redactError(Throwable e){
@@ -216,12 +222,13 @@ final class StreamDownloads {
         if(list.size()!=1||list.get(0).video==null)throw new StreamManifest.Unsupported("Manifest HLS imbricat neacceptat.");
         return list.get(0).video;
     }
-    private void run(Job j,StreamManifest.Variant v,String agent){
+    private void run(Job j,StreamManifest.Variant v,String agent,String ref){
         File video=null,audio=null,output=null;Uri published=null;
         try{
             j.checkpoint();j.state="Se descarcă";persist();
-            StreamNetwork net=new StreamNetwork(agent);
-            StreamManifest.Track vt=v.video!=null?v.video:hlsTrack(net,v.url);
+            StreamNetwork net=new StreamNetwork(agent,ref);
+            StreamManifest.Track vt="HLS".equals(v.label)?hlsTrack(net,v.url):v.video;
+            if(vt==null)throw new StreamManifest.Unsupported("Flux video indisponibil.");
             StreamManifest.Track at=v.audio!=null?v.audio:v.audioUrl==null?null:hlsTrack(net,v.audioUrl);
             j.total=vt.urls.size()+(at==null?0:at.urls.size());
             File dir=new File(context.getCacheDir(),"stream-work");if(!dir.exists()&&!dir.mkdirs())throw new IOException();

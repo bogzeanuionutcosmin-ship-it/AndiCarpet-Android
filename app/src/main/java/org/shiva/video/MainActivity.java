@@ -76,7 +76,9 @@ public class MainActivity extends Activity {
         volatile WebView view;
         ImageHold hold;
         PageTranslation translation;
-        String agent,regularAgent,selectedUrl,fallbackPage;
+        String agent,regularAgent,selectedUrl,fallbackPage,popupOrigin;
+        boolean authPrompt;
+        long lastExpiredRefresh=-60000;
         volatile boolean adBlock;long lastUsed=SystemClock.elapsedRealtime();
         boolean followBest=true,popup;
         volatile long generation;
@@ -116,6 +118,7 @@ public class MainActivity extends Activity {
         Source(YouTubeFormats.Choice c){youtube=c;key=c.key();url=YouTubeFormats.url(c.videoId);parentUrl=null;stream=null;w=c.video.width;h=c.video.height;}
         boolean confirmed(PageRuntime page){return youtube!=null||MediaSelection.matches(page.primaryUrl,url,parentUrl);}
         boolean declared(PageRuntime page){return youtube==null&&EarlyMedia.matches(page.declaredUrls,url,parentUrl);}
+        boolean related(Set<String> parents){return stream!=null&&MediaSelection.sameManifestGroup(parentUrl,parents);}
         boolean staleDeclaration(PageRuntime page){
             String origin=parentUrl==null?url:parentUrl;
             return page.earlyOrigins.contains(origin)&&!declared(page)&&!confirmed(page)&&!page.observedRequests.contains(origin);
@@ -129,7 +132,7 @@ public class MainActivity extends Activity {
         String label(int index){
             if(youtube!=null)return youtube.label();
             String host=Uri.parse(url).getHost();
-            return (h>0?w+" × "+h+" · ":"Rezoluție necunoscută · ")+
+            return (h>0?(w>0?w+" × "+h:h+"p")+" · ":"Rezoluție necunoscută · ")+
                 (stream==null?"Direct":stream.label)+(rate()>0?" · "+(rate()/1000)+" kbps":"")+" · "+(host==null?"video":host)+" #"+index;
         }
     }
@@ -262,7 +265,7 @@ public class MainActivity extends Activity {
             }
         });
         download.setOnClickListener(v->previewSelected());
-        downloadsPanel=new DownloadsPanel(this);root.addView(downloadsPanel,new LinearLayout.LayoutParams(-1,0,1));
+        downloadsPanel=new DownloadsPanel(this,this::recoverFailedDownload);root.addView(downloadsPanel,new LinearLayout.LayoutParams(-1,0,1));
         downloadsPanel.setVisibility(View.GONE);
         searchPanel=new ReverseSearchPanel(this,url->newTab(url,false));root.addView(searchPanel,new LinearLayout.LayoutParams(-1,0,1));searchPanel.setVisibility(View.GONE);
         activatePage(browserSession.selected(),true);
@@ -337,7 +340,8 @@ public class MainActivity extends Activity {
         m.add(0,14,12,"Istoric").setIcon(R.drawable.ic_clock);
         m.add(0,15,13,"Opțiuni site / browser").setIcon(R.drawable.ic_browser);
         m.add(0,16,14,"Setări SHIVA").setIcon(R.drawable.ic_menu);
-        m.add(0,8,15,"Licențe open-source").setIcon(R.drawable.ic_info);
+        m.add(0,17,15,"Deschide în browser extern").setIcon(R.drawable.ic_external).setEnabled(BrowserSession.safeUrl(page.url));
+        m.add(0,8,16,"Licențe open-source").setIcon(R.drawable.ic_info);
         if(Build.VERSION.SDK_INT>=29)popup.setForceShowIcon(true);
         popup.setOnMenuItemClickListener(item->{
             switch(item.getItemId()){
@@ -363,6 +367,7 @@ public class MainActivity extends Activity {
                 case 14:showHistory();return true;
                 case 15:showBrowserOptions();return true;
                 case 16:showSettings();return true;
+                case 17:if(BrowserAuthentication.externalRequired(page.url))offerAuthentication(current,page.url);else openExternalBrowser(page.url);return true;
             }
             return false;
         });
@@ -370,7 +375,7 @@ public class MainActivity extends Activity {
     }
     private void applySite(PageRuntime page,String url){
         page.adBlock=sites.adBlock(url,adBlockEnabled);refreshServiceWorkerFilter();
-        page.view.getSettings().setSupportMultipleWindows(!page.adBlock);
+        page.view.getSettings().setSupportMultipleWindows(true);
         cookiePolicy.apply(page.view,url);
         if(page.regularAgent!=null){sites.apply(page.view,url,page.regularAgent);page.agent=page.view.getSettings().getUserAgentString();}
     }
@@ -593,7 +598,7 @@ public class MainActivity extends Activity {
     private void checkPreview(PageRuntime page,WebView view,String url){
         // No thumbnails of known sign-in routes or pages exposing password/OTP/payment fields.
         page.lastPreviewCheck=SystemClock.elapsedRealtime();
-        if(!TabPreviewStore.previewable(url)){
+        if(BrowserAuthentication.sensitive(url)||!TabPreviewStore.previewable(url)){
             tabPreviews.remove(page.state.id);return;
         }
         if(page!=current||!active||showingDownloads||showingSearch||page.closed||view!=page.view)return;
@@ -643,7 +648,10 @@ public class MainActivity extends Activity {
         if(active&&!showingDownloads&&!showingSearch)web.onResume();else web.onPause();
         address.setText(page.url);address.clearFocus();downloadReady();
         renderTabs(true);refreshSources();renderProgress(runtime);saveSession(false);
-        if(create&&load&&!page.url.isEmpty()){runtime.navigation.begin(page.url,false);applySite(runtime,page.url);web.loadUrl(page.url);}
+        if(create&&load&&!page.url.isEmpty()){
+            if(BrowserAuthentication.externalRequired(page.url)){PageRuntime auth=runtime;handler.post(()->{if(auth==current&&!auth.closed)offerAuthentication(auth,page.url);});}
+            else{runtime.navigation.begin(page.url,false);applySite(runtime,page.url);web.loadUrl(page.url);}
+        }
     }
     private void destroyPage(PageRuntime runtime){
         if(runtime==null||runtime.closed)return;
@@ -674,6 +682,7 @@ public class MainActivity extends Activity {
         PageRuntime p=current;if(p==null||p.closed||web==null)return;
         String target=PageReload.target(p.navigation.approved(),p.state.url,p.view.getUrl(),p.adBlock);
         if(target==null){toast("Deschide mai întâi o pagină.");return;}
+        if(BrowserAuthentication.externalRequired(target)){offerAuthentication(p,target);return;}
         cancelReload(p);
         p.view.stopLoading();
         PageReload request=new PageReload(target);
@@ -742,6 +751,7 @@ public class MainActivity extends Activity {
     }
     private void loadApproved(PageRuntime p,String url){
         if(p.closed)return;
+        if(BrowserAuthentication.externalRequired(url)){offerAuthentication(p,url);return;}
         cancelReload(p);p.view.stopLoading();p.fallbackPage=null;
         if(browserSession.navigate(p.state,url,true)){resetPage(p);renderTabs(false);saveSession(false);}
         if(p==current)address.setText(url);
@@ -751,6 +761,27 @@ public class MainActivity extends Activity {
         p.blockedRedirects++;w.stopLoading();
         String target=p.navigation.recover();
         if(target!=null)handler.post(()->{if(!p.closed&&w==p.view&&p.adBlock&&Objects.equals(target,p.navigation.approved())){applySite(p,target);w.loadUrl(target);}});
+    }
+    private void openExternalBrowser(String url){
+        if(!BrowserSession.safeUrl(url))return;
+        try{
+            Intent i=new Intent(Intent.ACTION_VIEW,Uri.parse(url));i.addCategory(Intent.CATEGORY_BROWSABLE);
+            startActivity(i);
+        }catch(ActivityNotFoundException e){toast("Nu este disponibil un browser extern.");}
+    }
+    private void offerAuthentication(PageRuntime p,String url){offerAuthentication(p,url,false);}
+    private void offerAuthentication(PageRuntime p,String url,boolean manuallyEntered){
+        if(p==null||p.closed||p.authPrompt||p!=current||isFinishing()||lockOverlay!=null)return;
+        String origin=manuallyEntered?null:p.popupOrigin!=null?p.popupOrigin:p.state.url;
+        String handoff=BrowserAuthentication.handoff(origin,url);
+        p.authPrompt=true;BrowserCookiePolicy.flush();
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Conectare Google")
+            .setMessage("Google nu permite autentificarea OAuth în WebView. Deschide site-ul în browserul Android și pornește conectarea de acolo. Sesiunea browserului extern rămâne acolo; nu este copiată în SHIVA.")
+            .setPositiveButton("Deschide browserul",(dialog,which)->{
+                if(p.popup&&!p.closed)closePage(p.state);
+                openExternalBrowser(handoff);
+            }).setNegativeButton("Rămâi aici",(dialog,which)->{if(p.popup&&!p.closed)closePage(p.state);}).create();
+        d.setOnDismissListener(dialog->p.authPrompt=false);d.show();
     }
     private void confirmExternalLink(PageRuntime p,String url,boolean continuation){
         if(p.linkPrompt||p!=current||!active||showingDownloads||showingSearch||!BrowserSession.safeUrl(url))return;
@@ -769,7 +800,7 @@ public class MainActivity extends Activity {
         d.setOnDismissListener(dialog->p.linkPrompt=false);d.show();
     }
     private void cosmetic(PageRuntime p){
-        if(p.closed)return;
+        if(p.closed||BrowserAuthentication.sensitive(p.state.url))return;
         String css="ins.adsbygoogle,[data-ad-slot],[data-ad-unit],.ad-banner,.ad-overlay,.ad-popup,.advertisement,.advertising-banner,#ad-container,#ad-banner,#ad-overlay,iframe[src*='//pagead2.googlesyndication.com/'],iframe[src*='//googleads.g.doubleclick.net/']{display:none!important}";
         String script="(function(){let s=document.getElementById('shiva-ad-slots');"
             +(p.adBlock?"if(!s&&document.head){s=document.createElement('style');s.id='shiva-ad-slots';s.textContent="+JSONObject.quote(css)+";document.head.appendChild(s)}":"if(s)s.remove()")
@@ -788,12 +819,12 @@ public class MainActivity extends Activity {
     private void configureBrowser(PageRuntime page){
         WebView view=page.view;
         BrowserViewport.configure(view);
-        page.translation=new PageTranslation(this,view,()->active&&!destroying&&!page.closed&&page==current&&page.view==view&&!showingDownloads&&!showingSearch&&lockOverlay==null&&page.reload==null&&BrowserSession.safeUrl(page.state.url));
+        page.translation=new PageTranslation(this,view,()->active&&!destroying&&!page.closed&&page==current&&page.view==view&&!showingDownloads&&!showingSearch&&lockOverlay==null&&page.reload==null&&BrowserSession.safeUrl(page.state.url)&&!BrowserAuthentication.sensitive(page.state.url));
         WebSettings s=view.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        // With AdBlock on, target=_blank and window.open are checked by the
-        // main-frame navigation guard rather than creating unsolicited tabs.
-        s.setMediaPlaybackRequiresUserGesture(true);s.setSupportMultipleWindows(!page.adBlock);s.setJavaScriptCanOpenWindowsAutomatically(false);
+        // Only gesture-created popups are admitted; the first destination still
+        // goes through the navigation guard or explicit external auth handoff.
+        s.setMediaPlaybackRequiresUserGesture(true);s.setSupportMultipleWindows(true);s.setJavaScriptCanOpenWindowsAutomatically(false);
         page.regularAgent=s.getUserAgentString();page.agent=page.regularAgent;
         applySite(page,page.state.url);
         view.setWebChromeClient(new WebChromeClient(){
@@ -808,11 +839,10 @@ public class MainActivity extends Activity {
             }
             @Override public boolean onCreateWindow(WebView w,boolean dialog,boolean gesture,Message msg){
                 if(page.closed||w!=page.view)return false;
-                if(page.adBlock){page.blockedPopups++;return false;}
-                if(!gesture||page!=current||page.closed||showingDownloads||showingSearch||!(msg.obj instanceof WebView.WebViewTransport))return false;
+                if(!gesture||page!=current||page.closed||showingDownloads||showingSearch||!(msg.obj instanceof WebView.WebViewTransport)){page.blockedPopups++;return false;}
                 BrowserSession.Page p=browserSession.add("");
                 if(p==null){toast("Numărul maxim de taburi a fost atins.");return false;}
-                activatePage(p,false);current.popup=true;
+                activatePage(p,false);current.popup=true;current.popupOrigin=page.state.url;
                 ((WebView.WebViewTransport)msg.obj).setWebView(web);msg.sendToTarget();return true;
             }
             @Override public void onCloseWindow(WebView window){if(!page.closed&&window==page.view&&page.popup)closePage(page.state);}
@@ -824,6 +854,14 @@ public class MainActivity extends Activity {
                 Uri uri=req.getUrl();String targetUrl=uri.toString();
                 if(BrowserSession.safeUrl(targetUrl)){
                     if(!req.isForMainFrame())return false;
+                    if(BrowserAuthentication.externalRequired(targetUrl)){
+                        boolean intentional=req.hasGesture()||req.isRedirect()&&page.navigation.loading()||page.popup&&page.state.url.isEmpty()||page.navigation.recentTap(SystemClock.uptimeMillis());
+                        if(intentional&&page==current)offerAuthentication(page,targetUrl);else page.blockedRedirects++;
+                        return true;
+                    }
+                    if(page.popup&&page.state.url.isEmpty()){
+                        if(page.adBlock){if(page==current)confirmExternalLink(page,targetUrl,false);return true;}
+                    }
                     if(!page.adBlock){
                         if(req.hasGesture()&&!req.isRedirect()&&page.reload!=null&&!NavigationGuard.sameDocument(page.reload.target,targetUrl))cancelReload(page);
                         applySite(page,targetUrl);return false;
@@ -855,6 +893,7 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap icon){
                 if(page.closed||w!=page.view)return;
+                if(BrowserAuthentication.externalRequired(url)){w.stopLoading();if(page==current)offerAuthentication(page,url);return;}
                 if(page.adBlock&&!page.navigation.acceptStarted(url)){
                     if(!BrowserSession.safeUrl(url)){w.stopLoading();return;}
                     boolean tapped=page==current&&page.navigation.recentTap(SystemClock.uptimeMillis());
@@ -881,7 +920,7 @@ public class MainActivity extends Activity {
                 }
             }
             @Override public void doUpdateVisitedHistory(WebView w,String url,boolean reload){
-                if(page.closed||w!=page.view||!BrowserSession.safeUrl(url))return;
+                if(page.closed||w!=page.view||!BrowserSession.safeUrl(url)||BrowserAuthentication.externalRequired(url))return;
                 if(page.adBlock&&!page.navigation.acceptHistory(url)){recoverNavigation(page,w,url);return;}
                 page.navigation.history(url);
                 if(browserSession.navigate(page.state,url,true)){
@@ -909,7 +948,7 @@ public class MainActivity extends Activity {
                     finishReload(page,"Reîncărcare eșuată: HTTP "+response.getStatusCode()+".",true);
                 }
             }
-            @Override public void onPageFinished(WebView w,String url){if(!page.closed&&w==page.view&&(!page.adBlock||Objects.equals(page.navigation.approved(),url))){page.navigation.finished(url);browsingHistory.visit(url,page.state.label());cosmetic(page);BrowserCookiePolicy.flush();checkPreview(page,w,url);scanMedia(page);saveSession(false);if(page.translation!=null&&BrowserSession.safeUrl(url))page.translation.tick(autoTranslate());}}
+            @Override public void onPageFinished(WebView w,String url){if(!page.closed&&w==page.view&&!BrowserAuthentication.externalRequired(url)&&(!page.adBlock||Objects.equals(page.navigation.approved(),url))){page.navigation.finished(url);browsingHistory.visit(url,page.state.label());cosmetic(page);BrowserCookiePolicy.flush();checkPreview(page,w,url);scanMedia(page);saveSession(false);if(page.translation!=null&&BrowserSession.safeUrl(url))page.translation.tick(autoTranslate());}}
             @Override public boolean onRenderProcessGone(WebView w,RenderProcessGoneDetail detail){
                 if(page.closed||w!=page.view)return true;
                 if(page.reload!=null)journal.event("Reîncărcare pagină",page.reload.target,"Procesul WebView s-a oprit în timpul reîncărcării.","Apasă ↻ pentru a încărca din nou adresa tabului.");
@@ -927,7 +966,7 @@ public class MainActivity extends Activity {
                 if(AdBlockRules.blocks(requestUrl.getHost(),page.adBlock,req.isForMainFrame())){
                     page.blockedAds.incrementAndGet();return blockedResponse();
                 }
-                if(!page.closed&&"GET".equals(req.getMethod())){
+                if(!page.closed&&!BrowserAuthentication.sensitive(page.state.url)&&!BrowserAuthentication.sensitive(requestUrl.toString())&&"GET".equals(req.getMethod())){
                     String url=requestUrl.toString();
                     long gen=page.generation;
                     page.observedRequests.record(url);
@@ -982,6 +1021,7 @@ public class MainActivity extends Activity {
         if(url==null||!BrowserSession.safeUrl(url)){toast("Introdu un domeniu sau link valid.");return;}
         if(showingDownloads||showingSearch)showDownloads(false);
         if(current==null)return;
+        if(BrowserAuthentication.externalRequired(url)){offerAuthentication(current,url,true);return;}
         cancelReload(current);current.navigation.begin(url,true);current.fallbackPage=null;address.setText(url);
         if(browserSession.navigate(current.state,url,true)){resetPage(current);renderTabs(false);saveSession(false);}
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
@@ -996,7 +1036,7 @@ public class MainActivity extends Activity {
             (mime!=null&&mime.startsWith("video/")&&!mime.contains("mpegurl")&&!mime.contains("mp2t"));
     }
     private void detect(PageRuntime page,String url,String mime,int width,int height,long gen){
-        if(!alive(page,gen)||MediaObservation.youtube(page.state.url)||MediaSelection.advertising(url)||page.fragments.contains(url)||page.manifestUrls.contains(url)||page.health.unavailable(url,SystemClock.elapsedRealtime())||!direct(url,mime))return;
+        if(!alive(page,gen)||BrowserAuthentication.sensitive(page.state.url)||MediaObservation.youtube(page.state.url)||MediaSelection.advertising(url)||page.fragments.contains(url)||page.manifestUrls.contains(url)||page.health.unavailable(url,SystemClock.elapsedRealtime())||!direct(url,mime))return;
         runOnUiThread(()->{
             if(!alive(page,gen)||isDestroyed()||MediaObservation.youtube(page.state.url)||page.adUrls.contains(url)||page.fragments.contains(url)||page.manifestUrls.contains(url)||page.health.unavailable(url,SystemClock.elapsedRealtime()))return;
             Source item=page.sources.get(url);boolean changed=false;
@@ -1007,7 +1047,7 @@ public class MainActivity extends Activity {
                 if(page.sources.size()>=60)return;
             }item=new Source(url,mime);page.sources.put(url,item);changed=true;}
             if(mime!=null)item.mime=mime;
-            if(width>0&&height>0&&(item.w!=width||item.h!=height)){item.w=width;item.h=height;changed=true;}
+            if(height>0&&(item.h!=height||width>0&&item.w!=width)){item.w=width;item.h=height;changed=true;}
             if(changed&&page==current)refreshSources();
             // Do not consume a potentially short-lived URL just to probe unknown dimensions.
             // Actual playback supplies its dimensions; preview verifies network-only candidates.
@@ -1043,6 +1083,7 @@ public class MainActivity extends Activity {
     }
     private String sourceStatus(PageRuntime p){
         if(p==null)return "Deschide o pagină cu video";
+        if(BrowserAuthentication.sensitive(p.state.url))return "Pagină de autentificare • traducere și detecție video suspendate";
         if(p.reload!=null)return "Pagina se reîncarcă…";
         if(p.reloadResult!=null&&!p.reloadResult.equals("Pagina a fost reîncărcată."))return p.reloadResult;
         if(p.youtubeLoading)return "YouTube: caut rezoluțiile disponibile…";
@@ -1061,7 +1102,7 @@ public class MainActivity extends Activity {
             PageRuntime page=current;
             if(showingDownloads||showingSearch||page==null||page.closed||page.reload!=null){handler.postDelayed(this,2500);return;}
             if(tabDialog==null&&page.progress>=100&&SystemClock.elapsedRealtime()-page.lastPreviewCheck>=15000)captureCurrentPreview();
-            probeYouTube(page);
+            if(!BrowserAuthentication.sensitive(page.state.url))probeYouTube(page);
             scanMedia(page);
             if(page.translation!=null&&page.progress>=100)page.translation.tick(autoTranslate());
             handler.postDelayed(this,2500);
@@ -1069,7 +1110,7 @@ public class MainActivity extends Activity {
     };
     /** Passive inspection only: no click, play(), preload change or hidden navigation. */
     private void scanMedia(PageRuntime page){
-        if(!active||lockOverlay!=null||page!=current||page.closed||page.reload!=null||showingDownloads||showingSearch||page.view==null)return;
+        if(!active||lockOverlay!=null||page!=current||page.closed||page.reload!=null||showingDownloads||showingSearch||page.view==null||BrowserAuthentication.sensitive(page.state.url))return;
         long gen=page.generation;
         WebView view=page.view;
         cosmetic(page);
@@ -1117,7 +1158,7 @@ public class MainActivity extends Activity {
                                 if(!page.seenManifests.contains(kind+"\n"+hint.url))page.pendingManifests.put(hint.url,hint.mime);
                             }else{
                                 observeStream(page,hint.url,hint.mime,gen);
-                                detect(page,hint.url,hint.mime,0,0,gen);
+                                detect(page,hint.url,hint.mime,Objects.equals(page.primaryUrl,hint.url)?0:hint.width,Objects.equals(page.primaryUrl,hint.url)?0:hint.height,gen);
                             }
                         }
                     }
@@ -1141,33 +1182,35 @@ public class MainActivity extends Activity {
         PageRuntime page=current;
         refreshing=true;
         shown.clear();boolean hasConfirmed=false,hasDeclared=false;
+        Set<String> associatedParents=new HashSet<>();
         final boolean hlsObserved=page!=null&&page.observedStreams.contains("HLS / M3U8");
-        if(page!=null&&page.reload==null){
-            for(Source item:page.sources.values())if(!item.excluded(page)&&item.confirmed(page)){hasConfirmed=true;break;}
+        if(page!=null&&page.reload==null&&!BrowserAuthentication.sensitive(page.state.url)){
+            for(Source item:page.sources.values())if(!item.excluded(page)&&(item.confirmed(page)||item.declared(page))){
+                if(item.confirmed(page))hasConfirmed=true;
+                if(item.stream!=null&&item.parentUrl!=null)associatedParents.add(item.parentUrl);
+            }
             hasDeclared=!page.declaredUrls.isEmpty();
             for(Source item:page.sources.values())if(!item.excluded(page)&&
-                    (hasConfirmed?item.confirmed(page):hasDeclared?item.declared(page):
+                    (hasConfirmed||hasDeclared?item.confirmed(page)||item.declared(page)||item.related(associatedParents):
                      MediaSelection.selectable(false,false,hlsObserved,item.stream!=null)))shown.add(item);
         }
-        shown.sort((a,b)->{
-            if(hlsObserved){
-                int ah=a.stream!=null&&"HLS".equals(a.stream.label)?1:0,bh=b.stream!=null&&"HLS".equals(b.stream.label)?1:0;
-                if(ah!=bh)return Integer.compare(bh,ah);
-            }
-            int cmp=Long.compare(b.pixels(),a.pixels());return cmp!=0?cmp:Long.compare(b.rate(),a.rate());
-        });
+        shown.sort((a,b)->MediaSelection.compareQuality(a.w,a.h,a.rate(),b.w,b.h,b.rate()));
         adapter.setNotifyOnChange(false);adapter.clear();
         boolean player=page!=null&&page.playerObserved,stream=page!=null&&!page.observedStreams.isEmpty();
         if(shown.isEmpty()){adapter.add(page!=null&&page.youtubeLoading?"Caut rezoluții…":page!=null&&page.youtubeError!=null?"YouTube · indisponibil":MediaObservation.emptyLabel(player,stream));if(page!=null)page.selectedUrl=null;}
-        else for(int i=0;i<shown.size();i++)adapter.add((hasConfirmed?"✓ ":hasDeclared?"○ ":"? ")+shown.get(i).label(i+1));
+        else for(int i=0;i<shown.size();i++)adapter.add((shown.get(i).confirmed(page)?"✓ ":shown.get(i).declared(page)||shown.get(i).related(associatedParents)?"○ ":"? ")+(i==0&&shown.get(i).h>0?"MAX · ":"")+shown.get(i).label(i+1));
         int pos=0;
-        if(page!=null&&!page.followBest&&page.selectedUrl!=null)for(int i=0;i<shown.size();i++)if(shown.get(i).key.equals(page.selectedUrl)){pos=i;break;}
+        if(page!=null&&!page.followBest&&page.selectedUrl!=null){
+            boolean found=false;
+            for(int i=0;i<shown.size();i++)if(shown.get(i).key.equals(page.selectedUrl)){pos=i;found=true;break;}
+            if(!found&&!shown.isEmpty()){page.followBest=true;toast("Sursa aleasă nu mai este disponibilă; verifică noua selecție înainte de descărcare.");}
+        }
         if(page!=null&&!shown.isEmpty())page.selectedUrl=shown.get(pos).key;
         adapter.notifyDataSetChanged();quality.setSelection(pos,false);
         mediaActions.setVisibility(shown.isEmpty()?View.GONE:View.VISIBLE);quality.setEnabled(!shown.isEmpty());download.setEnabled(!shown.isEmpty());download.setAlpha(shown.isEmpty()?.45f:1f);previewButton.setEnabled(!shown.isEmpty());previewButton.setAlpha(shown.isEmpty()?.45f:1f);
-        status.setText(shown.isEmpty()?sourceStatus(page):hasConfirmed?shown.size()+" surse asociate • Preview":hasDeclared?shown.size()+" surse declarate • verifică Preview":shown.size()+" surse neconfirmate • Preview");
+        status.setText(shown.isEmpty()?sourceStatus(page):shown.size()+" surse • "+(shown.get(pos).confirmed(page)?"asociată":"verifică")+" • Preview");
         boolean unavailable=page!=null&&(page.protectedPlayer||page.manifestError!=null||page.youtubeError!=null||page.health.count(SystemClock.elapsedRealtime())>0);
-        status.setTextColor(hasConfirmed?0xff86efac:!shown.isEmpty()?0xfffcd34d:unavailable?0xfffca5a5:player||stream?0xfffcd34d:MUTED);
+        status.setTextColor(!shown.isEmpty()&&shown.get(pos).confirmed(page)?0xff86efac:!shown.isEmpty()?0xfffcd34d:unavailable?0xfffca5a5:player||stream?0xfffcd34d:MUTED);
         refreshing=false;
     }
     private void showMediaStatus(){
@@ -1192,7 +1235,7 @@ public class MainActivity extends Activity {
     private void downloadQueued(){UiIcons.setIcon(download,R.drawable.ic_clock,"Descărcare pornită");}
     private void previewSelected(){
         int pos=quality.getSelectedItemPosition();PageRuntime page=current;
-        if(page==null||pos<0||pos>=shown.size())return;
+        if(page==null||page.authPrompt||BrowserAuthentication.sensitive(page.state.url)||pos<0||pos>=shown.size())return;
         Source source=shown.get(pos);
         if(source.excluded(page)||!page.sources.containsValue(source)){refreshSources();return;}
         closePreview();
@@ -1214,7 +1257,17 @@ public class MainActivity extends Activity {
                 if(source.youtube==null&&alive(page,gen)&&page.health.retire(source.key,code,SystemClock.elapsedRealtime())){
                     page.sources.values().removeIf(x->x.excluded(page));
                     page.selectedUrl=null;page.followBest=true;
-                    if(page==current)refreshSources();
+                    if(page==current){
+                        refreshSources();
+                        long now=SystemClock.elapsedRealtime();
+                        if(MediaHealth.expired(code)&&now-page.lastExpiredRefresh>=60000){
+                            page.lastExpiredRefresh=now;
+                            handler.post(()->{if(page==current&&alive(page,gen)&&active){
+                                toast("Sursa a expirat. Reîncarc pagina o singură dată; verifică noua sursă.");
+                                reloadPage();
+                            }});
+                        }
+                    }
                 }
             });
         mediaPreview.show();
@@ -1223,23 +1276,33 @@ public class MainActivity extends Activity {
         PageRuntime page=current;if(page==null||page.closed||source.excluded(page)||!page.sources.containsValue(source))return;
         boolean queued;
         if(source.youtube!=null)queued=streamDownloads.enqueueYouTube(source.youtube,audioOnly);
-        else if(source.stream!=null)queued=streamDownloads.enqueue(source.stream,page.agent,audioOnly);
+        else if(source.stream!=null)queued=streamDownloads.enqueue(source.stream,page.agent,MediaSelection.origin(page.state.url),audioOnly,page.state.id,MediaLibrary.hash(page.state.url));
         else{
             String name=android.webkit.URLUtil.guessFileName(source.url,null,source.mime);
             String lower=name.toLowerCase(Locale.ROOT);String mime="video/mp4";
             if(lower.endsWith(".webm"))mime="video/webm";else if(lower.endsWith(".mkv"))mime="video/x-matroska";else if(lower.endsWith(".mov"))mime="video/quicktime";
             else if(!lower.endsWith(".mp4"))name="video.mp4";
-            queued=streamDownloads.enqueueDirect(source.url,page.agent,MediaSelection.origin(page.state.url),name,mime,audioOnly);
+            queued=streamDownloads.enqueueDirect(source.url,page.agent,MediaSelection.origin(page.state.url),name,mime,audioOnly,page.state.id,MediaLibrary.hash(page.state.url));
         }
         if(queued){downloadQueued();status.setText("În coadă • Descărcări în fundal");handler.postDelayed(()->{if(!isDestroyed()&&current==page)downloadReady();},2800);notifyPermission();toast("Descărcare pornită. Vezi progresul în Descărcări.");}
         else toast("Coada este plină, sursa este deja în coadă sau Android nu a pornit serviciul.");
+    }
+    private void recoverFailedDownload(StreamDownloads.Job job){
+        for(BrowserSession.Page p:browserSession.pages()){
+            if(p.id.equals(job.pageId)&&MediaLibrary.hash(p.url).equals(job.pageKey)){
+                showPanel(0);activatePage(p,true);
+                toast("Se reîncarcă pagina sursă. Verifică din nou rezoluția și preview-ul.");
+                reloadPage();return;
+            }
+        }
+        toast("Tabul sursă a fost închis sau schimbat. Deschide din nou pagina originală.");
     }
     private void notifyPermission(){
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},763);
     }
     private void observeStream(PageRuntime page,String url,String mime,long gen){
-        if(!alive(page,gen)||url==null||url.isEmpty()||MediaSelection.advertising(url)||page.health.unavailable(url,SystemClock.elapsedRealtime()))return;
+        if(!alive(page,gen)||url==null||url.isEmpty()||BrowserAuthentication.sensitive(page.state.url)||MediaSelection.advertising(url)||page.health.unavailable(url,SystemClock.elapsedRealtime()))return;
         if(url.startsWith("blob:")){page.observedStreams.add("Blob / MediaSource");return;}
         if(!isHttps(url))return;
         String p=Uri.parse(url).getPath();if(p==null)return;p=p.toLowerCase(Locale.ROOT);
@@ -1253,10 +1316,11 @@ public class MainActivity extends Activity {
         else if(p.endsWith(".m4s")||p.endsWith(".ts"))page.observedStreams.add("Flux video fragmentat");
     }
     private void inspectManifest(PageRuntime page,String url,String kind,long gen){
+        final String ref=MediaSelection.origin(page.state.url);
         try{streamProbes.execute(()->{
             if(!alive(page,gen)||Thread.currentThread().isInterrupted())return;
             try{
-                StreamNetwork.Manifest manifest=new StreamNetwork(page.agent).manifest(url);
+                StreamNetwork.Manifest manifest=new StreamNetwork(page.agent,ref).manifest(url);
                 List<StreamManifest.Variant> list=kind.equals("HLS")?StreamManifest.hls(manifest.url,manifest.text):StreamManifest.dash(manifest.url,manifest.text);
                 runOnUiThread(()->{
                     if(isDestroyed()||!alive(page,gen)||MediaObservation.youtube(page.state.url))return;
@@ -1267,7 +1331,7 @@ public class MainActivity extends Activity {
                         String key=kind.equals("HLS")?variant.url:variant.url+"#dash-"+i;
                         i++;
                         Source old=page.sources.get(key);
-                        if(old!=null&&old.stream!=null&&old.h>=variant.height&&old.stream.audioUrl!=null)continue;
+                        if(old!=null&&old.stream!=null&&((old.parentUrl!=null&&!old.parentUrl.equals(old.url)&&variant.url.equals(url))||old.h>=variant.height&&old.stream.audioUrl!=null))continue;
                         if(old!=null&&old.stream!=null&&old.h>variant.height)continue;
                         if(old==null&&page.sources.size()>=60)break;
                         Source candidate=new Source(key,variant,url);

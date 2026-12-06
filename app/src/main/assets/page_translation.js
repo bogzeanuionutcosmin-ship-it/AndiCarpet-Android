@@ -9,7 +9,11 @@
     }
     changed=[];done=new WeakMap();pending=null;target='';
   }
+  function sensitive(){
+    return !!(document.querySelector && document.querySelector('input[type=password],input[autocomplete=current-password],input[autocomplete=new-password],input[autocomplete=one-time-code],input[autocomplete=webauthn]'));
+  }
   function collect(token,wanted){
+    if(sensitive()){restore();return {lang:'',texts:[]};}
     if(wanted!==target){restore();target=wanted;}
     pending=null;
     if(!document.body)return {lang:'',texts:[]};
@@ -32,6 +36,7 @@
     return {lang:lang||'',texts:list.map(x=>x.o)};
   }
   function apply(token,values){
+    if(sensitive()){restore();return false;}
     if(!pending||pending.token!==token)return false;
     const list=pending.list;pending=null;
     if(values!==null&&(!Array.isArray(values)||values.length!==list.length))return false;

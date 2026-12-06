@@ -31,6 +31,17 @@ public class EarlyMediaTest {
         EarlyMedia.Snapshot s=EarlyMedia.parse(doc);
         assertEquals("https://cdn.example/main.mp4",s.primary.url);assertTrue(s.hints.isEmpty());
     }
+    @Test public void samePlayerAlternativesSurvivePlaybackAtLowerQuality() throws JSONException{
+        JSONObject movie=player("https://cdn.example/480.mp4",110000,3,false,false)
+            .put("w",854).put("h",480)
+            .put("sources",new JSONArray().put(source("https://cdn.example/480.mp4","video/mp4"))
+                .put(source("https://cdn.example/2160.mp4","video/mp4").put("width",3840).put("height",2160))
+                .put(source("https://cdn.example/master.m3u8","application/vnd.apple.mpegurl")));
+        EarlyMedia.Snapshot s=EarlyMedia.parse(scan(movie));
+        assertEquals(480,s.primary.height);assertEquals(3,s.hints.size());
+        assertEquals(2160,s.hints.get(1).height);assertEquals(3840,s.hints.get(1).width);
+        assertEquals("https://cdn.example/master.m3u8",s.hints.get(2).url);
+    }
     @Test public void encryptedPlayerProvidesNoCandidates() throws JSONException{
         JSONObject doc=scan(player("https://cdn.example/main.mp4",10000,3,false,true));
         doc.put("metadata",new JSONObject().put("video",true).put("sources",new JSONArray().put(source("https://cdn.example/other.mp4",""))));

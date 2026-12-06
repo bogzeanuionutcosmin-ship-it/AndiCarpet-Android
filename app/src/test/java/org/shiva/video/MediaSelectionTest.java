@@ -40,6 +40,18 @@ public class MediaSelectionTest {
         assertFalse(MediaSelection.selectable(true,false,true,true));
         assertTrue(MediaSelection.selectable(false,false,false,false));
     }
+    @Test public void highestQualityWinsRegardlessOfPlaybackOrBitrate(){
+        assertTrue(MediaSelection.compareQuality(3840,2160,1,854,480,10000000)<0);
+        assertTrue(MediaSelection.compareQuality(1920,1080,100,1920,1080,200)>0);
+        assertTrue(MediaSelection.compareQuality(0,720,0,0,0,100000)<0);
+        assertTrue(MediaSelection.compareQuality(0,0,100000,0,720,0)>0);
+    }
+    @Test public void exactManifestParentsOnly(){
+        Set<String> groups=Collections.singleton("https://cdn.example/master.m3u8?token=1");
+        assertTrue(MediaSelection.sameManifestGroup("https://cdn.example/master.m3u8?token=1",groups));
+        assertFalse(MediaSelection.sameManifestGroup("https://cdn.example/master.m3u8?token=2",groups));
+        assertFalse(MediaSelection.sameManifestGroup(null,groups));
+    }
     @Test public void refererOmitsPageAndQuery(){
         assertEquals("https://example.com/",MediaSelection.origin("https://example.com/watch?private=token"));
         assertNull(MediaSelection.origin("https://someone@example.com/"));

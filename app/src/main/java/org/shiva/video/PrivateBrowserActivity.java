@@ -65,24 +65,24 @@ public final class PrivateBrowserActivity extends Activity {
         layout.addView(expandedBar,new LinearLayout.LayoutParams(-1,UiIcons.dp(this,44)));
         layout.addView(host,new LinearLayout.LayoutParams(-1,0,1));web=new WebView(this);host.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));
         BrowserViewport.configure(web);setContentView(layout);layout.requestApplyInsets();
-        translation=new PageTranslation(this,web,()->active&&!leaving&&ready&&web!=null&&BrowserSession.safeUrl(lastUrl));
+        translation=new PageTranslation(this,web,()->active&&!leaving&&ready&&web!=null&&BrowserSession.safeUrl(lastUrl)&&!BrowserAuthentication.sensitive(lastUrl));
         if(autoTranslate)initializeTranslation();
         translate.setOnClickListener(v->{autoTranslate=!autoTranslate;translate.setText(autoTranslate?"EN":"Original");translation.globalChanged(autoTranslate);if(autoTranslate){initializeTranslation();if(mlkitReady)translation.tick(true);}});
         WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setMediaPlaybackRequiresUserGesture(true);s.setCacheMode(WebSettings.LOAD_NO_CACHE);s.setSupportMultipleWindows(false);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSaveFormData(false);
         CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient(){
-            @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return !BrowserSession.safeUrl(r.getUrl().toString())||AdBlockRules.blocks(r.getUrl().getHost(),true,r.isForMainFrame())||(r.isForMainFrame()&&!r.hasGesture()&&!r.isRedirect()&&!NavigationGuard.sameSite(w.getUrl(),r.getUrl().toString()));}
+            @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){if(r.isForMainFrame()&&BrowserAuthentication.externalRequired(r.getUrl().toString())){Toast.makeText(PrivateBrowserActivity.this,"Google necesită un browser extern. Deschide site-ul manual într-o fereastră privată a browserului Android.",Toast.LENGTH_LONG).show();return true;}return !BrowserSession.safeUrl(r.getUrl().toString())||AdBlockRules.blocks(r.getUrl().getHost(),true,r.isForMainFrame())||(r.isForMainFrame()&&!r.hasGesture()&&!r.isRedirect()&&!NavigationGuard.sameSite(w.getUrl(),r.getUrl().toString()));}
             @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){return AdBlockRules.blocks(r.getUrl().getHost(),true,r.isForMainFrame())?new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0])):null;}
-            @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap icon){if(w!=web||translation==null)return;ready=false;lastUrl=url;translation.navigation();}
+            @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap icon){if(w!=web||translation==null)return;ready=false;lastUrl=url;translation.navigation();if(BrowserAuthentication.externalRequired(url)){w.stopLoading();Toast.makeText(PrivateBrowserActivity.this,"Conectarea Google nu este disponibilă în WebView privat.",Toast.LENGTH_LONG).show();}}
             @Override public void onPageFinished(WebView w,String url){if(BrowserSession.safeUrl(url)&&w==web&&translation!=null){
                 address.setText(url);lastUrl=url;ready=true;if(mlkitReady)translation.tick(autoTranslate);
             }}
             @Override public void doUpdateVisitedHistory(WebView w,String url,boolean reload){if(w==web&&translation!=null&&ready&&BrowserSession.safeUrl(url)&&!java.util.Objects.equals(lastUrl,url)){lastUrl=url;translation.navigation();}}
         });
-        String url=getIntent().getStringExtra("url");if(BrowserSession.safeUrl(url))web.loadUrl(url);else address.requestFocus();
+        String url=getIntent().getStringExtra("url");if(BrowserSession.safeUrl(url)&&!BrowserAuthentication.externalRequired(url))web.loadUrl(url);else address.requestFocus();
     }
-    private void navigate(){String u=UrlInput.resolveAddress(address.getText().toString());if(BrowserSession.safeUrl(u)){web.loadUrl(u);address.clearFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);}}
+    private void navigate(){String u=UrlInput.resolveAddress(address.getText().toString());if(BrowserAuthentication.externalRequired(u)){Toast.makeText(this,"Deschide conectarea Google manual într-un browser privat extern.",Toast.LENGTH_LONG).show();return;}if(BrowserSession.safeUrl(u)){web.loadUrl(u);address.clearFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);}}
     private void expandPage(boolean enabled){
         expanded=enabled;int visibility=enabled?View.GONE:View.VISIBLE;headerRow.setVisibility(visibility);toolbar.setVisibility(visibility);
         if(!enabled)host.fit(BrowserViewport.NORMAL);

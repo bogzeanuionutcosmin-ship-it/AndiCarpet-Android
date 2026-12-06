@@ -43,3 +43,16 @@ assert.equal(r.metadata.sources[0].url,'https://test.example/manifest.m3u8');
 r=inspect({videos:[{attrs:{src:'/protected.mp4'},props:{mediaKeys:{}}}]});
 assert.equal(r.videos[0].protected,true);
 console.log('Early media observation passed (no playback, HLS, ads, iframe, structured metadata, protection)');
+r=inspect({videos:[{attrs:{},props:{currentSrc:'https://test.example/480.mp4',readyState:2,videoWidth:854,videoHeight:480},sources:[
+    {src:'/480.mp4',type:'video/mp4','data-width':'854','data-height':'480'},
+    {src:'/master.m3u8',type:'application/vnd.apple.mpegurl'},
+    {src:'/2160.mp4',type:'video/mp4','data-width':'3840','data-height':'2160'},
+    {src:'/unknown.webm',type:'video/webm','data-height':'500000'}]}]});
+assert.equal(r.videos[0].h,480);
+assert.equal(r.videos[0].sources[2].height,2160);
+assert.equal(r.videos[0].sources[2].width,3840);
+assert.equal(r.videos[0].sources[3].height,undefined);
+console.log('Retained explicit higher-quality sources during lower-quality playback.');
+r=inspect({videos:[{sources:[{src:'/video-high.mp4',type:'video/mp4',label:'1080p'},{src:'/video-low.mp4',type:'video/mp4',size:'480'}]}]});
+assert.equal(r.videos[0].sources[0].height,1080);
+assert.equal(r.videos[0].sources[1].height,480);

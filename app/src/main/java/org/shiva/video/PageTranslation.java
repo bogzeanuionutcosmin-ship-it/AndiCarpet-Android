@@ -42,7 +42,7 @@ final class PageTranslation {
     }
     private boolean alive(Job j){return !closed&&job==j&&!a.isDestroyed()&&valid.getAsBoolean();}
     private void stop(){Job old=job;job=null;if(old!=null)old.close();}
-    void navigation(){stop();override=null;nextAt=0;reportedFailure=false;}
+    void navigation(){stop();override=null;nextAt=0;reportedFailure=false;restore();}
     void close(){closed=true;stop();}
     void globalChanged(boolean enabled){
         stop();override=null;nextAt=0;reportedFailure=false;

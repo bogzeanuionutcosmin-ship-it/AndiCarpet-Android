@@ -44,6 +44,13 @@ final class MediaSelection {
     static boolean excluded(String source,String parent,Set<String> ads){
         return advertising(source)||advertising(parent)||ads.contains(source)||(parent!=null&&ads.contains(parent));
     }
+    static boolean sameManifestGroup(String parent,Set<String> groups){return parent!=null&&groups.contains(parent);}
+    /** Higher known vertical resolution wins, then pixels and bitrate, independent of transport/playback. */
+    static int compareQuality(int aw,int ah,long ar,int bw,int bh,long br){
+        int h=Integer.compare(bh,ah);if(h!=0)return h;
+        int pixels=Long.compare((long)bw*bh,(long)aw*ah);
+        return pixels!=0?pixels:Long.compare(br,ar);
+    }
     static String origin(String url){
         try{
             URI u=URI.create(url);String h=u.getHost();

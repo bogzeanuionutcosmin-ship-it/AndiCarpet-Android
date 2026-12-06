@@ -22,7 +22,7 @@ final class DownloadError {
         }
     }
     static String suggestion(int code){
-        if(code==401||code==403)return "Posibilă sesiune necesară, URL expirat sau restricție a site-ului. Deschide din nou pagina, autentifică-te normal dacă este necesar și selectează o sursă nouă.";
+        if(code==401||code==403)return "Serverul poate refuza transferul chiar dacă videoclipul este public (sesiune, adresă expirată sau restricție). Reîncarcă pagina pentru o sursă nouă; autentifică-te normal doar dacă site-ul o cere.";
         if(code==404||code==410)return "Reîncarcă pagina și detectează din nou sursa.";
         if(code==429)return "Așteaptă înainte să reîncerci.";
         if(code>=500&&code<600)return "Serverul a raportat o eroare; încearcă mai târziu.";

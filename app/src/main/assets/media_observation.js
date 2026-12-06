@@ -12,18 +12,30 @@
             return url.href;
         } catch (_) { return ''; }
     }
-    function source(list, raw, mime, base) {
+    function source(list, raw, mime, base, width, height) {
         const url = mediaUrl(raw, base);
         if (!url || list.length >= 8 || list.some(x => x.url === url)) return;
-        list.push({url: url, mime: cleanText(mime).split(';')[0].trim().toLowerCase()});
+        const item = {url: url, mime: cleanText(mime).split(';')[0].trim().toLowerCase()};
+        if (/^\d{1,5}$/.test(width || '') && Number(width) > 0 && Number(width) <= 32768) item.width = Number(width);
+        if (/^\d{1,5}$/.test(height || '') && Number(height) > 0 && Number(height) <= 32768) item.height = Number(height);
+        list.push(item);
     }
     function declared(v) {
         const list = [], base = v.ownerDocument.baseURI;
         function add(el) {
             if (el !== v && markedAd(el) && !markedAd(v)) return;
             const type = el.getAttribute('type') || '';
+            let height = el.getAttribute('data-height');
+            if (el !== v && !height) {
+                for (const attr of ['data-resolution', 'data-res', 'label', 'size']) {
+                    const value = (el.getAttribute(attr) || '').trim();
+                    const match = /^(\d{3,4})p$/i.exec(value);
+                    if (match) { height = match[1]; break; }
+                    if (attr === 'size' && /^\d{3,4}$/.test(value)) { height = value; break; }
+                }
+            }
             for (const attr of ['src', 'data-src', 'data-lazy-src'])
-                source(list, el.getAttribute(attr), type, base);
+                source(list, el.getAttribute(attr), type, base, el.getAttribute('data-width'), height);
         }
         add(v);
         for (const el of v.querySelectorAll('source')) { add(el); if (list.length >= 8) break; }

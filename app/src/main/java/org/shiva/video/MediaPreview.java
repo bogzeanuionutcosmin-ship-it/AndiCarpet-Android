@@ -8,6 +8,11 @@ import android.widget.*;
 import androidx.media3.common.*;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import android.webkit.CookieManager;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -74,9 +79,28 @@ final class MediaPreview {
         start.setOnClickListener(v->{if(!frame&&!(failed&&thumbnail))return;boolean onlyAudio=mp3.isChecked();dialog.dismiss();confirmed.accept(onlyAudio);});
         if(youtubeId!=null)loadThumbnail();
         try{
-            DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory().setUserAgent(agent)
-                .setConnectTimeoutMs(10000).setReadTimeoutMs(12000).setAllowCrossProtocolRedirects(false);
-            if(referer!=null)http.setDefaultRequestProperties(Collections.singletonMap("Referer",referer));
+            DataSource.Factory http;
+            if(youtubeId!=null){
+                http=new DefaultHttpDataSource.Factory().setUserAgent(agent)
+                    .setConnectTimeoutMs(10000).setReadTimeoutMs(12000).setAllowCrossProtocolRedirects(false);
+            }else{
+                // Apply the normal browser cookie store to each actual HTTPS destination,
+                // including a redirect hop, rather than forwarding one host's Cookie header.
+                OkHttpClient client=new OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS)
+                    .readTimeout(12,TimeUnit.SECONDS).followSslRedirects(false)
+                    .addNetworkInterceptor(chain->{
+                        Request r=chain.request();
+                        String target=r.url().toString();
+                        if(!BrowserSession.safeUrl(target))throw new IOException("Destinație HTTPS invalidă.");
+                        Request.Builder request=r.newBuilder().removeHeader("Cookie");
+                        String cookies=CookieManager.getInstance().getCookie(target);
+                        if(cookies!=null&&!cookies.isEmpty())request.header("Cookie",cookies);
+                        return chain.proceed(request.build());
+                    }).build();
+                OkHttpDataSource.Factory factory=new OkHttpDataSource.Factory(client).setUserAgent(agent);
+                if(referer!=null)factory.setDefaultRequestProperties(Collections.singletonMap("Referer",referer));
+                http=factory;
+            }
             player=new ExoPlayer.Builder(a).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
             playerView.setPlayer(player);player.setVolume(0f);player.setPlayWhenReady(false);
             if(width>0&&height>0&&"DASH".equals(kind))player.setTrackSelectionParameters(
@@ -96,7 +120,7 @@ final class MediaPreview {
                     for(Throwable cause=error;cause!=null;cause=cause.getCause())if(cause instanceof HttpDataSource.InvalidResponseCodeException){
                         code=((HttpDataSource.InvalidResponseCodeException)cause).responseCode;
                         message=MediaHealth.expired(code)?"HTTP "+code+" — sursa a expirat sau nu mai există."+ (youtubeId==null?" A fost eliminată dintre sursele selectabile.":"")+" Reîncarcă pagina (↻).":
-                            "HTTP "+code+" — serverul nu oferă acces la această sursă.";break;
+                            DownloadError.describe(code)+". "+DownloadError.suggestion(code);break;
                     }
                     failure(message,code);
                 }

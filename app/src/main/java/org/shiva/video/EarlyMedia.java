@@ -8,7 +8,9 @@ import java.util.*;
 final class EarlyMedia {
     static final class Hint {
         final String url,mime;
-        Hint(String url,String mime){this.url=url;this.mime=mime;}
+        final int width,height;
+        Hint(String url,String mime){this(url,mime,0,0);}
+        Hint(String url,String mime,int width,int height){this.url=url;this.mime=mime;this.width=width;this.height=height;}
     }
     static final class Snapshot {
         MediaSelection.Observation primary;
@@ -31,12 +33,14 @@ final class EarlyMedia {
         }catch(Exception ignored){}
         return null;
     }
+    static int dimension(int value){return value>0&&value<=32768?value:0;}
     static void collect(List<Hint> found,JSONArray entries){
         if(entries==null)return;
         for(int i=0;i<Math.min(8,entries.length());i++){
             JSONObject row=entries.optJSONObject(i);if(row==null)continue;
             Hint h=hint(row.optString("url"),row.optString("mime"));
-            if(h!=null&&found.size()<8&&found.stream().noneMatch(x->x.url.equals(h.url)))found.add(h);
+            if(h!=null&&found.size()<8&&found.stream().noneMatch(x->x.url.equals(h.url)))
+                found.add(new Hint(h.url,h.mime,dimension(row.optInt("width")),dimension(row.optInt("height"))));
         }
     }
     static Snapshot parse(JSONObject result){
@@ -71,9 +75,9 @@ final class EarlyMedia {
             s.poster|=row.optBoolean("poster");
             s.duration=visible.duration;
             if(!s.protectedPlayer){
+                collect(s.hints,row.optJSONArray("sources"));
                 if(visible.usable())s.primary=visible;
                 else{
-                    collect(s.hints,row.optJSONArray("sources"));
                     Hint h=hint(visible.url,null);
                     if(h!=null&&s.hints.size()<8&&s.hints.stream().noneMatch(x->x.url.equals(h.url)))s.hints.add(h);
                 }

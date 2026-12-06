@@ -20,6 +20,7 @@ final class DownloadsPanel extends LinearLayout {
     private final DownloadManager manager;
     private final DiagnosticJournal journal;
     private final StreamDownloads streams;
+    private final java.util.function.Consumer<StreamDownloads.Job> recover;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final LinearLayout list;
@@ -30,8 +31,8 @@ final class DownloadsPanel extends LinearLayout {
     private final Runnable tick=new Runnable(){
         @Override public void run(){if(!running||closed)return;refresh();handler.postDelayed(this,1200);}
     };
-    DownloadsPanel(Activity a){
-        super(a);this.a=a;manager=(DownloadManager)a.getSystemService(Context.DOWNLOAD_SERVICE);journal=new DiagnosticJournal(a);streams=StreamDownloads.get(a);
+    DownloadsPanel(Activity a,java.util.function.Consumer<StreamDownloads.Job> recover){
+        super(a);this.a=a;this.recover=recover;manager=(DownloadManager)a.getSystemService(Context.DOWNLOAD_SERVICE);journal=new DiagnosticJournal(a);streams=StreamDownloads.get(a);
         setOrientation(VERTICAL);setBackgroundColor(ThemePrefs.color(getContext(),BG));setPadding(dp(12),dp(10),dp(12),dp(8));
         LinearLayout header=new LinearLayout(a);header.setGravity(Gravity.CENTER_VERTICAL);addView(header);
         TextView title=label("Descărcări",19,LIGHT);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LayoutParams(0,-2,1));
@@ -122,6 +123,13 @@ final class DownloadsPanel extends LinearLayout {
                 try{LocalPlayerActivity.open(a,Uri.parse(j.uri),j.title,j.mime);}
                 catch(Exception e){Toast.makeText(a,"Fișier indisponibil sau player incompatibil.",Toast.LENGTH_LONG).show();}
             });
+            if(j.state.equals("Eșuat")&&!j.pageId.isEmpty()&&
+                (MediaHealth.expired(j.httpStatus)||j.httpStatus==401||j.httpStatus==403)){
+                Button refreshSource=btn("Reîncarcă pagina sursă");UiIcons.withIcon(refreshSource,R.drawable.ic_reload);
+                LayoutParams refreshParams=new LayoutParams(-1,dp(40));refreshParams.topMargin=dp(6);
+                row.addView(refreshSource,refreshParams);
+                refreshSource.setOnClickListener(v->recover.accept(j));
+            }
         }
     }
     private void renderItem(Item i){
