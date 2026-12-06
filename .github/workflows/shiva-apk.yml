@@ -2,7 +2,7 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh']
+    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py']
   workflow_dispatch:
 permissions:
   contents: write
@@ -23,6 +23,8 @@ jobs:
           gradle-version: '8.9'
       - name: Fetch and verify pinned video engine
         run: bash tools/fetch-youtube-engine.sh
+      - name: Fetch pinned browser filter lists
+        run: python3 tools/fetch-ad-filters.py
       - name: Validate media observation script
         run: node --check app/src/main/assets/media_observation.js
       - name: Test and compile

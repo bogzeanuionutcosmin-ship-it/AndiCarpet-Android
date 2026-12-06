@@ -16,3 +16,14 @@ SHIVA's application source is licensed under GNU General Public License version 
 - Apache Commons IO (Apache-2.0): https://github.com/apache/commons-io .
 
 All third-party software retains its applicable copyright and license; see each linked upstream version for full notices and corresponding source. This app does not bundle FFmpeg.
+
+## Browser filter lists
+
+The EasyList authors (https://easylist.to/) — EasyList, GPL-3.0-or-later.
+The packaged hostname and popup lists are derived from EasyList revision
+`e8e8c447a97bc5e4f4669baa1e4054bbebfb3b83`. Original corresponding source:
+https://github.com/easylist/easylist/tree/e8e8c447a97bc5e4f4669baa1e4054bbebfb3b83/easylist .
+Licence: https://easylist.to/pages/licence.html . The extraction script,
+`tools/fetch-ad-filters.py`, preserves only unconditional hostname rules and
+hostname-only popup rules, excluding hosts with recognized exceptions and
+major content delivery domains. It is not a full EasyList engine.
