@@ -4,6 +4,8 @@ import android.app.*;
 import android.content.*;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.*;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.*;
@@ -16,7 +18,21 @@ public final class PrivateBrowserActivity extends Activity {
     private static String suffix;
     private WebView web;
     private EditText address;
-    private boolean leaving,wasPaused;
+    private boolean leaving,wasPaused,active,ready,autoTranslate,mlkitReady;
+    private String lastUrl="";
+    private PageTranslation translation;
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private final Runnable translateTick=new Runnable(){public void run(){
+        if(!active||leaving)return;
+        if(ready&&translation!=null&&mlkitReady)translation.tick(autoTranslate);
+        handler.postDelayed(this,2500);
+    }};
+    private void initializeTranslation(){
+        if(mlkitReady)return;
+        try{com.google.mlkit.common.MlKit.initialize(getApplicationContext());mlkitReady=true;}
+        catch(IllegalStateException alreadyInitialized){mlkitReady=true;}
+        catch(RuntimeException e){Toast.makeText(this,"Traducerea nu este disponibilă în acest proces.",Toast.LENGTH_SHORT).show();}
+    }
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         if(suffix==null){
@@ -33,14 +49,23 @@ public final class PrivateBrowserActivity extends Activity {
         address=new EditText(this);address.setSingleLine(true);address.setHint("Adresă sau caută");address.setInputType(17);address.setImeOptions(EditorInfo.IME_ACTION_GO);toolbar.addView(address,new LinearLayout.LayoutParams(0,-1,1));
         Button go=new Button(this);go.setText("GO");toolbar.addView(go);go.setOnClickListener(v->navigate());address.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_GO){navigate();return true;}return false;});
         Button close=new Button(this);close.setText("×");toolbar.addView(close);close.setOnClickListener(v->closeSession());
+        autoTranslate=getIntent().getBooleanExtra(PageTranslation.PREFERENCE,true);
+        Button translate=new Button(this);translate.setText(autoTranslate?"EN":"Original");translate.setTextSize(10);translate.setAllCaps(false);translate.setMinWidth(0);translate.setMinimumWidth(0);translate.setPadding(UiIcons.dp(this,6),0,UiIcons.dp(this,6),0);toolbar.addView(translate,new LinearLayout.LayoutParams(UiIcons.dp(this,64),-1));
         web=new WebView(this);layout.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(layout);
+        translation=new PageTranslation(this,web,()->active&&!leaving&&ready&&web!=null&&BrowserSession.safeUrl(lastUrl));
+        if(autoTranslate)initializeTranslation();
+        translate.setOnClickListener(v->{autoTranslate=!autoTranslate;translate.setText(autoTranslate?"EN":"Original");translation.globalChanged(autoTranslate);if(autoTranslate){initializeTranslation();if(mlkitReady)translation.tick(true);}});
         WebSettings s=web.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setMediaPlaybackRequiresUserGesture(true);s.setCacheMode(WebSettings.LOAD_NO_CACHE);s.setSupportMultipleWindows(false);s.setJavaScriptCanOpenWindowsAutomatically(false);s.setSaveFormData(false);
         CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return !BrowserSession.safeUrl(r.getUrl().toString())||AdBlockRules.blocks(r.getUrl().getHost(),true,r.isForMainFrame())||(r.isForMainFrame()&&!r.hasGesture()&&!r.isRedirect()&&!NavigationGuard.sameSite(w.getUrl(),r.getUrl().toString()));}
             @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){return AdBlockRules.blocks(r.getUrl().getHost(),true,r.isForMainFrame())?new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0])):null;}
-            @Override public void onPageFinished(WebView w,String url){if(BrowserSession.safeUrl(url))address.setText(url);}
+            @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap icon){if(w!=web||translation==null)return;ready=false;lastUrl=url;translation.navigation();}
+            @Override public void onPageFinished(WebView w,String url){if(BrowserSession.safeUrl(url)&&w==web&&translation!=null){
+                address.setText(url);lastUrl=url;ready=true;if(mlkitReady)translation.tick(autoTranslate);
+            }}
+            @Override public void doUpdateVisitedHistory(WebView w,String url,boolean reload){if(w==web&&translation!=null&&ready&&BrowserSession.safeUrl(url)&&!java.util.Objects.equals(lastUrl,url)){lastUrl=url;translation.navigation();}}
         });
         String url=getIntent().getStringExtra("url");if(BrowserSession.safeUrl(url))web.loadUrl(url);else address.requestFocus();
     }
@@ -48,11 +73,12 @@ public final class PrivateBrowserActivity extends Activity {
     @Override public void onBackPressed(){if(web!=null&&web.canGoBack())web.goBack();else closeSession();}
     private void closeSession(){if(leaving)return;leaving=true;clean();finish();}
     private void clean(){
+        active=false;handler.removeCallbacksAndMessages(null);if(translation!=null){translation.close();translation=null;}
         if(web!=null){web.stopLoading();web.clearHistory();web.clearCache(true);web.clearFormData();web.destroy();web=null;}
         try{WebStorage.getInstance().deleteAllData();CookieManager.getInstance().removeAllCookies(null);CookieManager.getInstance().flush();}catch(RuntimeException ignored){}
     }
-    @Override protected void onPause(){if(web!=null)web.onPause();wasPaused=true;super.onPause();}
-    @Override protected void onResume(){super.onResume();if(wasPaused&&AppLock.enabled(this,"app")){closeSession();return;}if(web!=null)web.onResume();}
+    @Override protected void onPause(){active=false;handler.removeCallbacks(translateTick);if(web!=null)web.onPause();wasPaused=true;super.onPause();}
+    @Override protected void onResume(){super.onResume();if(wasPaused&&AppLock.enabled(this,"app")){closeSession();return;}active=true;if(web!=null)web.onResume();handler.removeCallbacks(translateTick);translateTick.run();}
     @Override protected void onDestroy(){clean();super.onDestroy();if(isFinishing())android.os.Process.killProcess(android.os.Process.myPid());}
     private static void delete(File f){if(f.isDirectory()){File[] a=f.listFiles();if(a!=null)for(File x:a)delete(x);}f.delete();}
 }

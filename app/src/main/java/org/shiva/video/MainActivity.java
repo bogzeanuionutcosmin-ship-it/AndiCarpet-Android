@@ -74,6 +74,7 @@ public class MainActivity extends Activity {
         String reloadResult;
         volatile WebView view;
         ImageHold hold;
+        PageTranslation translation;
         String agent,regularAgent,selectedUrl,fallbackPage;
         volatile boolean adBlock;long lastUsed=SystemClock.elapsedRealtime();
         boolean followBest=true,popup;
@@ -351,7 +352,7 @@ public class MainActivity extends Activity {
                 case 10:sharePage();return true;
                 case 11:toggleSiteCookies();return true;
                 case 12:startActivity(new Intent(this,GalleryActivity.class));return true;
-                case 13:startActivity(new Intent(this,PrivateBrowserActivity.class));return true;
+                case 13:startActivity(new Intent(this,PrivateBrowserActivity.class).putExtra(PageTranslation.PREFERENCE,autoTranslate()));return true;
                 case 14:showHistory();return true;
                 case 15:showBrowserOptions();return true;
                 case 16:showSettings();return true;
@@ -384,21 +385,28 @@ public class MainActivity extends Activity {
         PageRuntime p=current;if(p==null)return;
         String u=p.state.url;
         String[] labels={sites.desktop(u)?"Mod mobil":"Mod desktop",sites.excepted(u)?"AdBlock site: pornește":"AdBlock site: oprește",
-            "Ecran complet","Traducere pagină","Caută în pagină","Suspendă celelalte taburi"};
+            "Ecran complet","Traducere pagină • "+(autoTranslate()?"EN automat":"manual"),"Caută în pagină","Suspendă celelalte taburi"};
         new AlertDialog.Builder(this).setTitle("Browser • opțiuni").setItems(labels,(d,i)->{
             if(i==0||i==1){if(!BrowserSession.safeUrl(u)){toast("Deschide întâi un site.");return;}
                 if(i==0)sites.toggleDesktop(u);else sites.toggleAds(u);
                 applySite(p,u);p.navigation.sync(u);reloadPage();
             }else if(i==2){showPanel(0);setFullscreen(true);}
-            else if(i==3){showPanel(0);long g=p.generation;WebView v=p.view;PageTranslation.choose(this,v,()->active&&!isDestroyed()&&p==current&&p.view==v&&alive(p,g));}
+            else if(i==3){showPanel(0);if(p.translation!=null)p.translation.choose(autoTranslate());}
             else if(i==4){EditText q=new EditText(this);new AlertDialog.Builder(this).setTitle("Caută în pagină").setView(q).setPositiveButton("Caută",(x,y)->p.view.findAllAsync(q.getText().toString())).setNeutralButton("Următor",(x,y)->p.view.findNext(true)).setNegativeButton("Curăță",(x,y)->p.view.clearMatches()).show();}
             else{suspendInactive(true);toast("Taburile inactive au fost suspendate.");}
         }).setNegativeButton("Închide",null).show();
     }
+    private boolean autoTranslate(){return settings.getBoolean(PageTranslation.PREFERENCE,true);}
+    private void toggleAutomaticTranslation(){
+        boolean enabled=!autoTranslate();settings.edit().putBoolean(PageTranslation.PREFERENCE,enabled).apply();
+        for(PageRuntime p:runtimes.values())if(p.translation!=null)p.translation.globalChanged(enabled);
+        if(enabled&&current!=null&&current.translation!=null&&current.progress>=100)current.translation.tick(true);
+        toast(enabled?"Traducere automată în engleză activată.":"Traducere automată oprită. Textul original a fost restaurat.");
+    }
     private void showSettings(){
         String[] options={"Temă • "+ThemePrefs.NAMES[ThemePrefs.index(this)],"Folder de salvare • "+MediaDestination.label(this),
             "Curăță cache browser","Blocare aplicație • "+(AppLock.enabled(this,"app")?"ON":"OFF"),
-            "Blocare galerie • "+(AppLock.enabled(this,"gallery")?"ON":"OFF"),"Suspendare automată • "+(settings.getBoolean("suspend_tabs",true)?"ON":"OFF")};
+            "Blocare galerie • "+(AppLock.enabled(this,"gallery")?"ON":"OFF"),"Suspendare automată • "+(settings.getBoolean("suspend_tabs",true)?"ON":"OFF"),"Traducere automată → English • "+(autoTranslate()?"ON":"OFF")};
         new AlertDialog.Builder(this).setTitle("Setări SHIVA").setItems(options,(d,i)->{
             if(i==0)new AlertDialog.Builder(this).setTitle("Temă și culori").setSingleChoiceItems(ThemePrefs.NAMES,ThemePrefs.index(this),(x,k)->{x.dismiss();ThemePrefs.set(this,k);saveSession(true);recreate();}).setNegativeButton("Anulează",null).show();
             else if(i==1)MediaDestination.choose(this);
@@ -410,7 +418,7 @@ public class MainActivity extends Activity {
                     if(key.equals("app")){lockNeeded=false;if(lockOverlay!=null){activityRoot.removeView(lockOverlay);lockOverlay=null;}if(enabled)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);else getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);}
                     toast(enabled?"Blocare oprită":"Blocare activată");
                 },()->{authenticating=false;});
-            }else{boolean on=!settings.getBoolean("suspend_tabs",true);settings.edit().putBoolean("suspend_tabs",on).apply();toast(on?"Suspendare automată activată":"Suspendare automată oprită");}
+            }else if(i==6)toggleAutomaticTranslation();else{boolean on=!settings.getBoolean("suspend_tabs",true);settings.edit().putBoolean("suspend_tabs",on).apply();toast(on?"Suspendare automată activată":"Suspendare automată oprită");}
         }).setNegativeButton("Închide",null).show();
     }
     private void suspendInactive(boolean force){
@@ -631,7 +639,7 @@ public class MainActivity extends Activity {
     private void destroyPage(PageRuntime runtime){
         if(runtime==null||runtime.closed)return;
         if(runtime==current)closePreview();runtime.reload=null;runtime.closed=true;refreshServiceWorkerFilter();runtime.generation++;cancelYouTubeProbe(runtime);if(runtime.hold!=null)runtime.hold.close();
-        pageHost.removeView(runtime.view);runtime.view.destroy();
+        if(runtime.translation!=null)runtime.translation.close();pageHost.removeView(runtime.view);runtime.view.destroy();
     }
     private void closePage(BrowserSession.Page page){
         boolean selected=page==browserSession.selected();
@@ -689,6 +697,7 @@ public class MainActivity extends Activity {
     }
     private void replaceBrowserView(PageRuntime p){
         WebView previous=p.view;
+        if(p.translation!=null)p.translation.close();
         if(p.hold!=null){p.hold.close();p.hold=null;}
         p.view=new WebView(this);p.view.setBackgroundColor(ThemePrefs.color(this,BG));
         pageHost.removeView(previous);
@@ -760,6 +769,7 @@ public class MainActivity extends Activity {
     }
     private void closePreview(){if(mediaPreview!=null){mediaPreview.close();mediaPreview=null;}}
     private void resetPage(PageRuntime p){
+        if(p.translation!=null)p.translation.navigation();
         if(p==current)closePreview();p.primaryUrl=null;p.adUrls.clear();p.fragments.clear();p.manifestUrls.clear();p.observedRequests.clear();p.manifestError=null;
         cancelYouTubeProbe(p);p.youtubeId=null;p.youtubeError=null;p.youtubeLoading=false;
         p.generation++;p.sources.clear();p.observedStreams.clear();p.seenManifests.clear();p.selectedUrl=null;p.followBest=true;p.playerObserved=false;p.protectedPlayer=false;p.videoDetails="";p.declaredUrls.clear();p.earlyOrigins.clear();p.pendingManifests.clear();p.playbackHeight=0;p.blockedAds.set(0);
@@ -768,6 +778,7 @@ public class MainActivity extends Activity {
     private boolean alive(PageRuntime page,long gen){return !destroying&&!page.closed&&page.generation==gen;}
     private void configureBrowser(PageRuntime page){
         WebView view=page.view;
+        page.translation=new PageTranslation(this,view,()->active&&!destroying&&!page.closed&&page==current&&page.view==view&&!showingDownloads&&!showingSearch&&lockOverlay==null&&page.reload==null&&BrowserSession.safeUrl(page.state.url));
         WebSettings s=view.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         // With AdBlock on, target=_blank and window.open are checked by the
@@ -888,7 +899,7 @@ public class MainActivity extends Activity {
                     finishReload(page,"Reîncărcare eșuată: HTTP "+response.getStatusCode()+".",true);
                 }
             }
-            @Override public void onPageFinished(WebView w,String url){if(!page.closed&&w==page.view&&(!page.adBlock||Objects.equals(page.navigation.approved(),url))){page.navigation.finished(url);browsingHistory.visit(url,page.state.label());cosmetic(page);BrowserCookiePolicy.flush();checkPreview(page,w,url);scanMedia(page);saveSession(false);}}
+            @Override public void onPageFinished(WebView w,String url){if(!page.closed&&w==page.view&&(!page.adBlock||Objects.equals(page.navigation.approved(),url))){page.navigation.finished(url);browsingHistory.visit(url,page.state.label());cosmetic(page);BrowserCookiePolicy.flush();checkPreview(page,w,url);scanMedia(page);saveSession(false);if(page.translation!=null&&BrowserSession.safeUrl(url))page.translation.tick(autoTranslate());}}
             @Override public boolean onRenderProcessGone(WebView w,RenderProcessGoneDetail detail){
                 if(page.closed||w!=page.view)return true;
                 if(page.reload!=null)journal.event("Reîncărcare pagină",page.reload.target,"Procesul WebView s-a oprit în timpul reîncărcării.","Apasă ↻ pentru a încărca din nou adresa tabului.");
@@ -1042,6 +1053,7 @@ public class MainActivity extends Activity {
             if(tabDialog==null&&page.progress>=100&&SystemClock.elapsedRealtime()-page.lastPreviewCheck>=15000)captureCurrentPreview();
             probeYouTube(page);
             scanMedia(page);
+            if(page.translation!=null&&page.progress>=100)page.translation.tick(autoTranslate());
             handler.postDelayed(this,2500);
         }
     };

@@ -1,6 +1,7 @@
 package org.shiva.video;
 
 import android.app.*;
+import android.os.SystemClock;
 import android.webkit.WebView;
 import android.widget.Toast;
 import com.google.mlkit.nl.translate.*;
@@ -8,53 +9,109 @@ import com.google.mlkit.nl.languageid.*;
 import com.google.mlkit.common.model.DownloadConditions;
 import org.json.*;
 import java.util.function.BooleanSupplier;
-import java.util.*;
+import java.io.*;
 
-/** In-place translation of bounded plain text nodes, local ML Kit models only. */
+/** Per-tab, local, incremental translation. No HTML, credentials or form values uploaded. */
 final class PageTranslation {
-    private static final String[] LANGS={"Română","English","Deutsch","Français","Español","Italiano"};
-    private static final String[] CODES={"ro","en","de","fr","es","it"};
-    private static final String COLLECT="(function(){if(window.__shivaText){for(const x of window.__shivaText)if(x.n.isConnected&&x.t===x.n.nodeValue)x.n.nodeValue=x.o;}" +
-        "const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let nodes=[],n,total=0;while((n=w.nextNode())&&nodes.length<220&&total<24000){const e=n.parentElement,t=n.nodeValue;" +
-        "if(!e||!t||t.trim().length<2||t.length>1200||e.closest('script,style,noscript,textarea,input,select,option,[contenteditable],pre,code,[hidden],[aria-hidden=true]')||!e.getClientRects().length||getComputedStyle(e).visibility==='hidden')continue;" +
-        "nodes.push({n:n,o:t,t:null});total+=t.length;}window.__shivaText=nodes;return nodes.map(x=>x.o);})()";
-    static void choose(Activity a,WebView web,BooleanSupplier valid){
-        new AlertDialog.Builder(a).setTitle("Traducere locală • limbă").setItems(LANGS,(d,i)->translate(a,web,valid,CODES[i])).setNeutralButton("Original",(d,w)->{
-            if(valid.getAsBoolean())web.evaluateJavascript("(function(){if(window.__shivaText){for(const x of window.__shivaText)if(x.n.isConnected&&x.t===x.n.nodeValue)x.n.nodeValue=x.o;delete window.__shivaText}})()",null);
+    static final String PREFERENCE="auto_translate_english";
+    private static final String[] LANGS={"English","Română","Deutsch","Français","Español","Italiano"};
+    private static final String[] CODES={"en","ro","de","fr","es","it"};
+    private static String script;
+    private static synchronized String script(Activity a){
+        if(script==null)try(InputStream in=a.getAssets().open("page_translation.js");ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1)out.write(b,0,n);script=out.toString("UTF-8");
+        }catch(IOException ignored){script="";}
+        return script;
+    }
+    private final Activity a;
+    private final WebView web;
+    private String override; // null follows global preference; "" = original on this document.
+    private Job job;
+    private long nextAt,serial;
+    private boolean closed,reportedFailure;
+    private final BooleanSupplier valid;
+    PageTranslation(Activity a,WebView web,BooleanSupplier valid){this.a=a;this.web=web;this.valid=valid;}
+    private final class Job {
+        final String token="shiva-"+(++serial)+"-"+SystemClock.elapsedRealtime();
+        final String target;
+        LanguageIdentifier detector;
+        Translator translator;
+        JSONArray text;
+        Job(String target){this.target=target;}
+        void close(){if(detector!=null){detector.close();detector=null;}if(translator!=null){translator.close();translator=null;}}
+    }
+    private boolean alive(Job j){return !closed&&job==j&&!a.isDestroyed()&&valid.getAsBoolean();}
+    private void stop(){Job old=job;job=null;if(old!=null)old.close();}
+    void navigation(){stop();override=null;nextAt=0;reportedFailure=false;}
+    void close(){closed=true;stop();}
+    void globalChanged(boolean enabled){
+        stop();override=null;nextAt=0;reportedFailure=false;
+        if(!enabled)restore();
+    }
+    private void restore(){
+        if(!closed)web.evaluateJavascript("if(window.__shivaTranslatorV2)window.__shivaTranslatorV2.restore()",null);
+    }
+    void original(){stop();override="";restore();}
+    void choose(boolean enabled){
+        String[] items={enabled?"Engleză automată (activă)":"Tradu în engleză","Română","Deutsch","Français","Español","Italiano","Afișează originalul (pagina curentă)"};
+        new AlertDialog.Builder(a).setTitle("Traducere pagină").setItems(items,(d,i)->{
+            if(closed||!valid.getAsBoolean())return;
+            if(i==items.length-1){original();return;}
+            stop();override=i==0&&enabled?null:CODES[i];nextAt=0;reportedFailure=false;restore();tick(enabled);
         }).setNegativeButton("Renunță",null).show();
     }
-    private static void translate(Activity a,WebView web,BooleanSupplier valid,String target){
-        web.evaluateJavascript(COLLECT,raw->{
-            if(!valid.getAsBoolean())return;
+    void tick(boolean auto){
+        if(closed||a.isDestroyed()||!valid.getAsBoolean()||job!=null||SystemClock.elapsedRealtime()<nextAt)return;
+        String target=override==null?(auto?"en":""):override;
+        if(target.isEmpty()||script(a).isEmpty())return;
+        Job j=new Job(target);job=j;
+        web.evaluateJavascript(script+"\nwindow.__shivaTranslatorV2.collect("+JSONObject.quote(j.token)+","+JSONObject.quote(target)+")",raw->{
+            if(!alive(j)){finishStale(j);return;}
             try{
-                JSONArray array=new JSONArray(raw);if(array.length()==0){toast(a,"Nu există text accesibil pentru traducere.");return;}
-                StringBuilder sample=new StringBuilder();for(int i=0;i<array.length()&&sample.length()<3500;i++)sample.append(array.optString(i)).append(' ');
-                LanguageIdentifier id=LanguageIdentification.getClient();
-                id.identifyLanguage(sample.toString()).addOnSuccessListener(src->{
-                    id.close();if(!valid.getAsBoolean())return;
+                JSONObject result=new JSONObject(raw);j.text=result.getJSONArray("texts");
+                if(j.text.length()==0){finish(j,5000);return;}
+                StringBuilder sample=new StringBuilder();for(int i=0;i<j.text.length()&&sample.length()<3500;i++)sample.append(j.text.optString(i)).append(' ');
+                String hint=result.optString("lang","");
+                String known=hint.isEmpty()?null:TranslateLanguage.fromLanguageTag(hint);
+                // Detect from text first; use a declared language when the sample is too short/uncertain.
+                j.detector=LanguageIdentification.getClient();
+                j.detector.identifyLanguage(sample.toString()).addOnSuccessListener(src->{
+                    if(!alive(j)){finishStale(j);return;}
+                    if(j.detector!=null){j.detector.close();j.detector=null;}
                     String from=TranslateLanguage.fromLanguageTag(src);
-                    if(from==null||src.equals("und")){toast(a,"Limba paginii nu a putut fi detectată.");return;}
-                    if(from.equals(target)){toast(a,"Pagina este deja în această limbă.");return;}
-                    new AlertDialog.Builder(a).setTitle("Traducere pe telefon").setMessage("La prima utilizare, modelul gratuit de traducere poate necesita descărcarea unor zeci de MB. Textul este procesat pe dispozitiv.")
-                        .setPositiveButton("Tradu",(d,w)->begin(a,web,valid,array,from,target)).setNegativeButton("Renunță",null).show();
-                }).addOnFailureListener(e->{id.close();toast(a,"Detectarea limbii a eșuat.");});
-            }catch(Exception e){toast(a,"Pagina nu poate fi tradusă.");}
+                    if(from==null||"und".equals(src))from=known;
+                    source(j,from);
+                }).addOnFailureListener(err->{if(alive(j)&&known!=null)source(j,known);else fail(j);});
+            }catch(Exception e){fail(j);}
         });
     }
-    private static void begin(Activity a,WebView web,BooleanSupplier valid,JSONArray text,String src,String target){
-        if(!valid.getAsBoolean())return;
-        Translator tr=Translation.getClient(new TranslatorOptions.Builder().setSourceLanguage(src).setTargetLanguage(target).build());
-        toast(a,"Se pregătește modelul de traducere…");
-        tr.downloadModelIfNeeded(new DownloadConditions.Builder().build()).addOnSuccessListener(x->next(a,web,valid,text,tr,0,new JSONArray()))
-            .addOnFailureListener(e->{tr.close();toast(a,"Modelul nu a putut fi descărcat.");});
+    private void source(Job j,String from){
+        if(!alive(j)){finishStale(j);return;}
+        if(from==null||from.equals(j.target)){apply(j,null);return;}
+        try{
+            j.translator=Translation.getClient(new TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(j.target).build());
+            j.translator.downloadModelIfNeeded(new DownloadConditions.Builder().build())
+                .addOnSuccessListener(x->next(j,0,new JSONArray())).addOnFailureListener(e->fail(j));
+        }catch(RuntimeException e){fail(j);}
     }
-    private static void next(Activity a,WebView web,BooleanSupplier valid,JSONArray text,Translator tr,int pos,JSONArray out){
-        if(!valid.getAsBoolean()){tr.close();return;}
-        if(pos>=text.length()){
-            tr.close();web.evaluateJavascript("(function(a){const s=window.__shivaText;if(!s||s.length!==a.length)return;for(let i=0;i<s.length;i++){let x=s[i];if(x.n.isConnected&&x.n.nodeValue===x.o){x.t=a[i];x.n.nodeValue=x.t;}}})("+out.toString()+")",null);
-            toast(a,"Traducere finalizată. Pentru text nou, folosește din nou Traducere.");return;
-        }
-        tr.translate(text.optString(pos)).addOnSuccessListener(t->{out.put(t);next(a,web,valid,text,tr,pos+1,out);}).addOnFailureListener(e->{tr.close();toast(a,"Traducerea a eșuat.");});
+    private void next(Job j,int pos,JSONArray out){
+        if(!alive(j)){finishStale(j);return;}
+        if(pos>=j.text.length()){apply(j,out);return;}
+        j.translator.translate(j.text.optString(pos)).addOnSuccessListener(t->{out.put(t);next(j,pos+1,out);}).addOnFailureListener(e->fail(j));
     }
-    private static void toast(Activity a,String s){if(!a.isDestroyed())Toast.makeText(a,s,Toast.LENGTH_LONG).show();}
+    private void apply(Job j,JSONArray out){
+        if(!alive(j)){finishStale(j);return;}
+        web.evaluateJavascript("window.__shivaTranslatorV2&&window.__shivaTranslatorV2.apply("+JSONObject.quote(j.token)+","+(out==null?"null":out.toString())+")",x->{
+            if(alive(j)){reportedFailure=false;finish(j,750);}else finishStale(j);
+        });
+    }
+    private void finish(Job j,long wait){
+        if(job==j){job=null;nextAt=SystemClock.elapsedRealtime()+wait;}
+        j.close();
+    }
+    private void finishStale(Job j){finish(j,1000);}
+    private void fail(Job j){
+        if(alive(j)&&!reportedFailure){reportedFailure=true;Toast.makeText(a,"Traducerea nu este disponibilă momentan. Se reîncearcă automat.",Toast.LENGTH_SHORT).show();}
+        finish(j,60000);
+    }
 }
