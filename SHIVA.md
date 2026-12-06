@@ -1,2 +1,2 @@
 # SHIVA Video Downloader
-Experimental direct HTTPS video downloader. HLS, DASH, preview, quality selection, conversion and advanced player not implemented yet. Only download authorized content.
+Single-screen direct video downloader. Update checks use SHIVA-only release tags and Android DownloadManager. Stable signing still requires a persistent private keystore; debug builds from different runners may not upgrade. Source selector does not yet know actual resolution. HLS/DASH, preview and conversion remain planned.
