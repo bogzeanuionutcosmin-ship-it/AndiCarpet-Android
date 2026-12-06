@@ -12,6 +12,8 @@ import android.view.*;
 import android.view.inputmethod.*;
 import android.webkit.*;
 import android.widget.*;
+import androidx.browser.customtabs.CustomTabsClient;
+import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import org.json.*;
@@ -346,7 +348,8 @@ public class MainActivity extends Activity {
         m.add(0,18,16,sites.excepted(page.url)?"AdBlock site: pornește":"AdBlock site: oprește")
             .setIcon(R.drawable.ic_shield).setEnabled(BrowserSession.safeUrl(page.url)&&adBlockEnabled);
         m.add(0,19,17,"Urmărește redirecționările").setIcon(R.drawable.ic_external).setEnabled(BrowserSession.safeUrl(page.url));
-        m.add(0,8,18,"Licențe open-source").setIcon(R.drawable.ic_info);
+        m.add(0,20,18,"Navigare autentificată (browser)").setIcon(R.drawable.ic_key).setEnabled(BrowserSession.safeUrl(page.url));
+        m.add(0,8,19,"Licențe open-source").setIcon(R.drawable.ic_info);
         if(Build.VERSION.SDK_INT>=29)popup.setForceShowIcon(true);
         popup.setOnMenuItemClickListener(item->{
             switch(item.getItemId()){
@@ -375,6 +378,10 @@ public class MainActivity extends Activity {
                 case 17:if(BrowserAuthentication.externalRequired(page.url))offerAuthentication(current,page.url);else openExternalBrowser(page.url);return true;
                 case 18:toggleAdBlockForSite(current);return true;
                 case 19:offerRedirectChain(current,page.url);return true;
+                case 20:
+                    if(BrowserAuthentication.externalRequired(page.url))offerAuthentication(current,page.url);
+                    else offerAuthenticatedBrowsing(page.url);
+                    return true;
             }
             return false;
         });
@@ -804,6 +811,31 @@ public class MainActivity extends Activity {
             startActivity(i);
         }catch(ActivityNotFoundException e){toast("Nu este disponibil un browser extern.");}
     }
+    // A real browser-owned tab is intentionally separate from SHIVA's WebViews.
+    // No browser cookies or OAuth tokens are read, imported or exposed to media probes.
+    private void openAuthenticatedBrowser(String url){
+        if(!BrowserSession.safeUrl(url))return;
+        try{
+            String provider=CustomTabsClient.getPackageName(this,null);
+            if(provider!=null){
+                CustomTabsIntent tab=new CustomTabsIntent.Builder()
+                    .setShowTitle(true)
+                    .setShareState(CustomTabsIntent.SHARE_STATE_ON)
+                    .build();
+                tab.intent.setPackage(provider);
+                tab.launchUrl(this,Uri.parse(url));
+                return;
+            }
+        }catch(ActivityNotFoundException|SecurityException ignored){}
+        openExternalBrowser(url);
+    }
+    private void offerAuthenticatedBrowsing(String url){
+        if(!BrowserSession.safeUrl(url))return;
+        new AlertDialog.Builder(this).setTitle("Navigare autentificată")
+            .setMessage("Pagina se deschide într-un tab al browserului Android, cu sesiunea acelui browser. Conectarea rămâne acolo. Detecția video și AdBlock-ul SHIVA nu funcționează în acest tab. Poți distribui un link public în SHIVA din meniul browserului; cookie-urile și sesiunile private nu se transferă.")
+            .setPositiveButton("Deschide tabul",(dialog,which)->openAuthenticatedBrowser(url))
+            .setNegativeButton("Anulează",null).show();
+    }
     private void offerAuthentication(PageRuntime p,String url){offerAuthentication(p,url,false);}
     private void offerAuthentication(PageRuntime p,String url,boolean manuallyEntered){
         if(p==null||p.closed||p.authPrompt||p!=current||isFinishing()||lockOverlay!=null)return;
@@ -811,8 +843,11 @@ public class MainActivity extends Activity {
         String handoff=BrowserAuthentication.handoff(origin,url);
         p.authPrompt=true;BrowserCookiePolicy.flush();
         AlertDialog d=new AlertDialog.Builder(this).setTitle("Conectare Google")
-            .setMessage("Google nu permite autentificarea OAuth în WebView. Deschide site-ul în browserul Android și pornește conectarea de acolo. Sesiunea browserului extern rămâne acolo; nu este copiată în SHIVA.")
-            .setPositiveButton("Deschide browserul",(dialog,which)->{
+            .setMessage("Google nu permite autentificarea OAuth în WebView. Continuă pe site în tabul browserului Android și pornește conectarea de acolo. Poți rămâne în acel tab pentru navigarea autentificată. Sesiunea nu se copiază în SHIVA, iar detecția video și AdBlock-ul SHIVA nu funcționează în tabul browserului.")
+            .setPositiveButton("Tab autentificat",(dialog,which)->{
+                if(p.popup&&!p.closed)closePage(p.state);
+                openAuthenticatedBrowser(handoff);
+            }).setNeutralButton("Browser extern",(dialog,which)->{
                 if(p.popup&&!p.closed)closePage(p.state);
                 openExternalBrowser(handoff);
             }).setNegativeButton("Rămâi aici",(dialog,which)->{if(p.popup&&!p.closed)closePage(p.state);}).create();
