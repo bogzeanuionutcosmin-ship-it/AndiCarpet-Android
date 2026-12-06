@@ -1,0 +1,2 @@
+plugins { id 'com.android.application' }
+android { namespace 'org.shiva.video'; compileSdk 35; defaultConfig { applicationId 'org.shiva.video'; minSdk 29; targetSdk 35; versionCode 1; versionName '0.1.0' } }

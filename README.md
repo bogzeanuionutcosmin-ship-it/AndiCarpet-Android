@@ -1,3 +1,2 @@
 # AndiCarpet-Android
-APK releases for AndiCarpet
-Add README
+APK releases for AndiCarpet Add README
