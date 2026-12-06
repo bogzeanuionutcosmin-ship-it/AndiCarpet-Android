@@ -21,9 +21,13 @@ bypassed. It makes no claim to be an official Mozilla product.
 ## Build and validation
 
 1. Compile and sign an x86_64 non-debug APK with a fresh one-time key created
-   inside the disposable runner. Verify metadata and exercise the real app on
-   Android, including local external-provider return, second tab, restart and
+   inside the disposable runner. Verify metadata and keep the verified x86_64
+   build as an expiring emulator-only artifact. A separate fresh job verifies
+   the transferred digest and exercises the real app on Android, including
+   local external-provider redirect and popup return, second tab, restart and
    native download. No real accounts or user credentials are used by automation.
+   A failed emulator job can be retried while the artifact is available without
+   rebuilding the browser.
 2. Only if step 1 passes, compile the ARM64 release variant using the same
    upstream revision and patch. Verify the signed APK and native ABI. There is
    no ARM64 emulator run; a physical ARM64 device must validate it.

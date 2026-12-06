@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 jobs:
-  emulator:
+  build-emulator-apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -27,6 +27,36 @@ jobs:
       - name: Build and verify signed non-debug x86_64 preview
         timeout-minutes: 65
         run: bash experiments/fenix-preview/build.sh x86_64
+      # Persist the verified build before starting a fresh runner for Android
+      # validation. Runner shutdown must not discard a 30-minute compilation.
+      - name: Retain verified x86_64 emulator-only build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SHIVA-Preview-x86_64-emulator-only
+          path: |
+            ${{ runner.temp }}/shiva-preview-output/SHIVA-Browser-Preview-x86_64.apk
+            ${{ runner.temp }}/shiva-preview-output/SHA256SUMS
+            ${{ runner.temp }}/shiva-preview-output/signature.txt
+            ${{ runner.temp }}/shiva-preview-output/SOURCE-NOTICE.txt
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  emulator:
+    needs: build-emulator-apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: SHIVA-Preview-x86_64-emulator-only
+          path: ${{ runner.temp }}/shiva-preview-output
+      - name: Check exact transferred APK digest
+        run: |
+          cd "$RUNNER_TEMP/shiva-preview-output"
+          sha256sum --strict -c SHA256SUMS
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
