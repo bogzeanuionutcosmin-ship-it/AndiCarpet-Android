@@ -11,7 +11,7 @@ mkdir -p "$ANDROID_AVD_HOME"
 work="$RUNNER_TEMP/fenix-runtime"
 package="${SHIVA_FENIX_PROBE_PACKAGE:-org.mozilla.firefox}"
 case "$package" in
-  org.mozilla.firefox|org.shiva.video.browserprobe) ;;
+  org.mozilla.firefox|org.shiva.video.browserprobe|org.shiva.video.browserpreview) ;;
   *) echo "Unsupported disposable test browser"; exit 1 ;;
 esac
 mkdir -p "$work"
@@ -46,7 +46,7 @@ adb shell input keyevent 82
 version=161.0
 url="https://archive.mozilla.org/pub/fenix/releases/$version/android/fenix-$version-android-x86_64/fenix-$version.multi.android-x86_64.apk"
 if [[ -n "${SHIVA_FENIX_PROBE_APK:-}" ]]; then
-  test "$package" = org.shiva.video.browserprobe
+  [[ "$package" == org.shiva.video.browserprobe || "$package" == org.shiva.video.browserpreview ]]
   cp "$SHIVA_FENIX_PROBE_APK" "$work/firefox.apk"
 else
   test "$package" = org.mozilla.firefox

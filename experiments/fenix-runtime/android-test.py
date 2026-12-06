@@ -11,8 +11,8 @@ import time
 import xml.etree.ElementTree as ET
 
 PACKAGE = os.environ.get('SHIVA_FENIX_PROBE_PACKAGE', 'org.mozilla.firefox')
-if PACKAGE not in ('org.mozilla.firefox', 'org.shiva.video.browserprobe'):
-    raise ValueError('Only the two disposable emulator browser packages are allowed')
+if PACKAGE not in ('org.mozilla.firefox', 'org.shiva.video.browserprobe', 'org.shiva.video.browserpreview'):
+    raise ValueError('Only the specified disposable emulator browser packages are allowed')
 BASE = 'http://127.0.0.1:18080'
 FILE = 'shiva-fenix-fixture-2160.mp4'
 

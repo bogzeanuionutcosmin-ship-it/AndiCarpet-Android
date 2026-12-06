@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Disposable hosted Linux runner only. Compiles from pinned source, not a repacked APK.
+set -euo pipefail
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+abi="${1:?expected ABI}"
+case "$abi" in
+  x86_64) target=x86_64 ;;
+  arm64-v8a) target=aarch64 ;;
+  *) echo 'Unsupported ABI'; exit 1 ;;
+esac
+source_dir="$RUNNER_TEMP/shiva-fenix-preview"
+revision=33d569888c777e03a147c8318550602589eca55d
+tag=FIREFOX_161_0_1_RELEASE
+free_kb="$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')"
+((free_kb >= 30*1024*1024)) || { echo 'Need >=30 GiB free disk space'; exit 1; }
+git clone --depth 30 --filter=blob:none --single-branch --branch "$tag" https://github.com/mozilla-firefox/firefox.git "$source_dir"
+test "$(git -C "$source_dir" rev-parse HEAD)" = "$revision"
+cd "$source_dir"
+python3 "$repo/experiments/fenix-preview/patch-preview.py" "$source_dir" "$repo/app/src/main/res/drawable/shiva_mark.xml"
+git diff --check
+./mach --no-interactive bootstrap --application-choice=mobile_android_artifact_mode --no-agentic-tools
+# Mozilla's artifact-mode target switches the native engine ABI.
+test -f mozconfig
+if [[ "$target" == aarch64 ]]; then printf '\nac_add_options --target=aarch64\n' >> mozconfig; fi
+export ANDROID_HOME="$HOME/.mozbuild/android-sdk-linux"
+java_bin="$(find "$HOME/.mozbuild/jdk" -type f -path '*/bin/javac' -print -quit)"
+test -n "$java_bin"
+export JAVA_HOME="$(dirname "$(dirname "$java_bin")")"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+./mach build
+# Use the release variant, not debug or a debug variant made superficially non-debuggable.
+# Upstream's non-debug UI-test optimization switch is used only for this preview.
+./mach gradle fenix:assembleRelease -PdisableDebugSigning -PdisableOptimization
+outputs="$source_dir/objdir-frontend/gradle/build/mobile/android/fenix/app/outputs/apk/release"
+find "$outputs" -type f -name '*.apk' -print
+mapfile -t apks < <(find "$outputs" -type f -name "*$abi*.apk")
+[[ "${#apks[@]}" == 1 ]] || { echo 'Expected one matching release APK'; exit 1; }
+# A one-time preview signing identity. No production key or user secret is used.
+# The private key is destroyed; future previews are separate clean installations.
+work="$RUNNER_TEMP/shiva-preview-output"
+mkdir -p "$work"
+secret_dir="$(mktemp -d "$RUNNER_TEMP/shiva-preview-key.XXXXXX")"
+trap 'rm -rf "$secret_dir"' EXIT
+umask 077
+export SHIVA_PREVIEW_PASSWORD="$(openssl rand -hex 32)"
+echo "::add-mask::$SHIVA_PREVIEW_PASSWORD"
+keytool -genkeypair -alias shiva-preview -keystore "$secret_dir/preview.p12" -storetype PKCS12 -storepass:env SHIVA_PREVIEW_PASSWORD -keypass:env SHIVA_PREVIEW_PASSWORD -dname 'CN=SHIVA Browser Preview' -keyalg RSA -keysize 3072 -validity 365 -noprompt
+apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+test -x "$apksigner"
+tools_dir="$(dirname "$apksigner")"
+"$tools_dir/zipalign" -P 16 -f 4 "${apks[0]}" "$secret_dir/aligned.apk"
+apk="$work/SHIVA-Browser-Preview-$abi.apk"
+"$apksigner" sign --ks "$secret_dir/preview.p12" --ks-key-alias shiva-preview --ks-pass env:SHIVA_PREVIEW_PASSWORD --key-pass env:SHIVA_PREVIEW_PASSWORD --out "$apk" "$secret_dir/aligned.apk"
+"$apksigner" verify --verbose --print-certs "$apk" | tee "$work/signature.txt"
+grep -F 'CN=SHIVA Browser Preview' "$work/signature.txt"
+"$tools_dir/zipalign" -c -P 16 4 "$apk"
+"$tools_dir/aapt" dump badging "$apk" > "$work/badging.txt"
+"$tools_dir/aapt" dump xmltree "$apk" AndroidManifest.xml > "$work/manifest.txt"
+python3 "$repo/experiments/fenix-preview/verify-apk.py" "$apk" "$work/badging.txt" "$work/manifest.txt" "$abi"
+(cd "$work" && sha256sum "$(basename "$apk")" > SHA256SUMS)
+cat > "$work/SOURCE-NOTICE.txt" <<NOTICE
+SHIVA Browser Preview — authentication validation only; not a production release.
+Upstream Mozilla Fenix/Firefox source (MPL-2.0 and upstream component licenses):
+https://github.com/mozilla-firefox/firefox/tree/$revision
+Tag: $tag
+SHIVA source modifications and reproducible build instructions:
+https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/tree/${GITHUB_SHA:-$(git -C "$repo" rev-parse HEAD)}/experiments/fenix-preview
+The preview is independently named and is not an official Mozilla product.
+Standard upstream browser service and license notices remain in the source/application.
+No SHIVA production browsing data, media selector, gallery, or download manager migration is included.
+NOTICE
+cat "$work/SHA256SUMS"

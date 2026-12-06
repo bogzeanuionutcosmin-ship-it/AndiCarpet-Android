@@ -1,0 +1,78 @@
+name: SHIVA isolated non-debug authentication preview
+on:
+  push:
+    branches: [main]
+    paths: ['experiments/fenix-preview/**', '.github/workflows/fenix-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate preview metadata guard and local fixture
+        run: |
+          python3 experiments/fenix-preview/test-verify-apk.py
+          python3 experiments/fenix-runtime/test-android-test.py
+          node --test experiments/fenix-runtime/test-fixture.cjs experiments/fenix-runtime/test-demo-sso.cjs
+          bash -n experiments/fenix-preview/build.sh
+      - name: Reserve space on disposable hosted runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell /usr/local/lib/android/sdk/ndk
+          df -h "$RUNNER_TEMP"
+      - name: Build and verify signed non-debug x86_64 preview
+        timeout-minutes: 65
+        run: bash experiments/fenix-preview/build.sh x86_64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 emulator system-images;android-35;google_apis;x86_64"
+      - name: Install Linux emulator runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6 ffmpeg
+      - name: Verify native and simulated external-provider sign-in on non-debug preview
+        timeout-minutes: 18
+        run: |
+          export SHIVA_FENIX_PROBE_PACKAGE=org.shiva.video.browserpreview
+          export SHIVA_FENIX_PROBE_APK="$RUNNER_TEMP/shiva-preview-output/SHIVA-Browser-Preview-x86_64.apk"
+          bash experiments/fenix-runtime/run-android.sh
+  phone-preview:
+    needs: emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reserve space on disposable hosted runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell /usr/local/lib/android/sdk/ndk
+          df -h "$RUNNER_TEMP"
+      - name: Build and verify signed ARM64 phone preview
+        timeout-minutes: 75
+        run: bash experiments/fenix-preview/build.sh arm64-v8a
+      # This is an expiring test artifact, not a GitHub Release or the production APK.
+      # No artifact is generated for the phone if the non-debug runtime test fails.
+      - name: Retain preview for owner-led real-site validation only
+        uses: actions/upload-artifact@v4
+        with:
+          name: SHIVA-Browser-Preview-ARM64-authentication-test-only
+          path: |
+            ${{ runner.temp }}/shiva-preview-output/SHIVA-Browser-Preview-arm64-v8a.apk
+            ${{ runner.temp }}/shiva-preview-output/SHA256SUMS
+            ${{ runner.temp }}/shiva-preview-output/signature.txt
+            ${{ runner.temp }}/shiva-preview-output/SOURCE-NOTICE.txt
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
