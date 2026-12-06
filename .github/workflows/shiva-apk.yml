@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -27,8 +27,10 @@ jobs:
         run: python3 tools/fetch-ad-filters.py
       - name: Fetch pinned MP3 encoder
         run: bash tools/fetch-shine.sh
-      - name: Install native build tools
-        run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Install Android and native build tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1"
       - name: Verify native MP3 encoding
         run: |
           SHINE=app/src/main/cpp/shine/src/lib
