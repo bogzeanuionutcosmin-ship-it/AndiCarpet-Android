@@ -46,9 +46,9 @@ public final class BrowserRuntimeTest {
     private static final String LAST = "Runtime beyond old limit";
     private static final int MANY_TABS = 69;
 
-    private static <T> T field(MainActivity activity, String name, Class<T> type) {
+    private static <T> T field(Object activity, String name, Class<T> type) {
         try {
-            Field f=MainActivity.class.getDeclaredField(name);
+            Field f=activity.getClass().getDeclaredField(name);
             f.setAccessible(true);
             return type.cast(f.get(activity));
         } catch (ReflectiveOperationException e) {
@@ -134,7 +134,7 @@ public final class BrowserRuntimeTest {
         }
         String html="<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'>"
             +"<body style='margin:0'><video id='clip' controls muted playsinline style='width:320px;max-width:100%;height:180px' src='data:video/mp4;base64,"+base64+"'></video>"
-            +"<script>window.rotationMarker=37;document.getElementById('clip').play().catch(()=>{});</script></body>";
+            +"<script>window.rotationMarker=37;document.getElementById('clip').play().catch(e=>{window.playError=e.name;});</script></body>";
         AtomicReference<MainActivity> originalActivity=new AtomicReference<>();AtomicReference<WebView> originalWeb=new AtomicReference<>();
         try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
             scenario.onActivity(a->{a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);});
@@ -142,9 +142,20 @@ public final class BrowserRuntimeTest {
             scenario.onActivity(a->{originalActivity.set(a);originalWeb.set(web(a));
                 // Only this disposable synthetic local fixture bypasses the autoplay prompt.
                 web(a).getSettings().setMediaPlaybackRequiresUserGesture(false);
-                web(a).loadDataWithBaseURL(FIXTURE+"/rotation",html,"text/html","UTF-8",null);
+                // Approve the exact local synthetic document as a typed address would.
+                // The normal navigation guard stays enabled; a bare loadData call is
+                // rejected as unexpected navigation from the blank tab.
+                String url=FIXTURE+"/rotation";
+                field(field(a,"current",Object.class),"navigation",NavigationGuard.class).begin(url,true);
+                web(a).loadDataWithBaseURL(url,html,"text/html","UTF-8",url);
             });
-            waitFor("Fixture video playing",()->"true".equals(javascript(scenario,"!!(window.rotationMarker===37&&document.getElementById('clip')&&!document.getElementById('clip').paused&&document.getElementById('clip').currentTime>0.3)")));
+            try{
+                waitFor("Fixture video playing",()->"true".equals(javascript(scenario,"!!(window.rotationMarker===37&&document.getElementById('clip')&&!document.getElementById('clip').paused&&document.getElementById('clip').currentTime>0.3)")));
+            }catch(AssertionError failure){
+                // Only synthetic fixture state, never page HTML, cookies or credentials.
+                System.out.println("Rotation fixture diagnostic: "+javascript(scenario,"(()=>{const v=document.getElementById('clip');return {marker:window.rotationMarker||0,playError:window.playError||'',hasVideo:!!v,paused:v?.paused,ready:v?.readyState,time:v?.currentTime,error:v?.error?.code,mp4:v?.canPlayType('video/mp4')};})()"));
+                throw failure;
+            }
             javascript(scenario,"window.beforeRotationTime=document.getElementById('clip').currentTime");
             scenario.onActivity(a->a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
             waitFor("Actual landscape orientation",()->orientation(scenario)==Configuration.ORIENTATION_LANDSCAPE);
