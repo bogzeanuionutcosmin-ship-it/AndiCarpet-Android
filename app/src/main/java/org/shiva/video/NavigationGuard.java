@@ -11,9 +11,15 @@ final class NavigationGuard {
     private final ArrayDeque<String> previous=new ArrayDeque<>();
     private String approved;
     private boolean loading, recovering;
+    private long lastTap=-1;
+    private static final long TAP_WINDOW_MS=2500;
 
     NavigationGuard(String initial) { approved=initial; }
     String approved(){ return approved; }
+    boolean loading(){return loading;}
+    void noteTap(long now){lastTap=now;}
+    boolean recentTap(long now){return lastTap>=0&&now>=lastTap&&now-lastTap<=TAP_WINDOW_MS;}
+    void clearTap(){lastTap=-1;}
     private static String host(String url){
         if(!BrowserSession.safeUrl(url))return "";
         String h=URI.create(url).getHost().toLowerCase(Locale.ROOT);
@@ -38,15 +44,15 @@ final class NavigationGuard {
     static boolean sameDocument(String a,String b){
         return BrowserSession.safeUrl(a)&&BrowserSession.safeUrl(b)&&withoutFragment(a).equals(withoutFragment(b));
     }
-    Decision decide(String url,boolean gesture,boolean redirect,boolean actualLink){
+    Decision decide(String url,boolean gesture,boolean redirect,boolean recentTap){
         if(!BrowserSession.safeUrl(url))return Decision.BLOCK;
         if(Objects.equals(approved,url)||sameDocument(approved,url))return Decision.ALLOW;
         if(AdBlockRules.blocksNavigation(host(url)))return Decision.BLOCK;
-        if(sameSite(approved,url)){
-            return (gesture&&!redirect)||loading?Decision.ALLOW:Decision.BLOCK;
-        }
-        // A click alone is not consent to an external URL: pop-unders also use it.
-        return gesture&&!redirect&&actualLink?Decision.USER_LINK:Decision.BLOCK;
+        boolean intentional=gesture||recentTap;
+        if(sameSite(approved,url))return intentional||loading?Decision.ALLOW:Decision.BLOCK;
+        // A legitimate clicked player can use JavaScript, an iframe or an HTTP redirect.
+        // None of those grants an unknown domain automatic navigation permission.
+        return intentional||(redirect&&loading)?Decision.USER_LINK:Decision.BLOCK;
     }
     void begin(String url,boolean remember){
         if(!BrowserSession.safeUrl(url))return;
@@ -54,8 +60,9 @@ final class NavigationGuard {
             if(!Objects.equals(previous.peekLast(),approved))previous.addLast(approved);
             if(previous.size()>100)previous.removeFirst();
         }
-        approved=url;loading=true;recovering=false;
+        approved=url;loading=true;recovering=false;clearTap();
     }
+    void confirm(String url,boolean continuation){begin(url,!continuation);}
     boolean acceptStarted(String url){
         if(!BrowserSession.safeUrl(url))return false;
         if(Objects.equals(url,approved)||sameDocument(approved,url)||
@@ -77,7 +84,7 @@ final class NavigationGuard {
         approved=url;
     }
     void finished(String url){if(Objects.equals(url,approved)){loading=false;recovering=false;}}
-    void sync(String url){approved=url;loading=false;recovering=false;previous.clear();}
+    void sync(String url){approved=url;loading=false;recovering=false;previous.clear();clearTap();}
     String back(){
         while(!previous.isEmpty()){
             String url=previous.removeLast();

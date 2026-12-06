@@ -18,7 +18,7 @@ final class ImageHold {
     private boolean down,consumed,closed;
     private long epoch;
     private final Runnable trigger=()->findImage();
-    ImageHold(WebView web,Callback callback,LinkCallback link){
+    ImageHold(WebView web,Callback callback,LinkCallback link,Runnable tapped){
         this.web=web;this.callback=callback;slop=ViewConfiguration.get(web.getContext()).getScaledTouchSlop()*1.5f;
         web.setOnLongClickListener(v->{
             WebView.HitTestResult h=web.getHitTestResult();if(h==null)return false;
@@ -34,8 +34,11 @@ final class ImageHold {
                     break;
                 case MotionEvent.ACTION_POINTER_DOWN:cancel();break;
                 case MotionEvent.ACTION_UP:
+                    boolean result=consumed;
+                    boolean tap=down&&!consumed&&e.getEventTime()-e.getDownTime()<=650;
+                    cancel();if(tap)tapped.run();return result;
                 case MotionEvent.ACTION_CANCEL:
-                    boolean result=consumed;cancel();return result;
+                    boolean handled=consumed;cancel();return handled;
             }
             return consumed;
         });

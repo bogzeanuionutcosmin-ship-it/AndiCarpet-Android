@@ -6,15 +6,41 @@ import static org.shiva.video.NavigationGuard.Decision.*;
 
 public class NavigationGuardTest {
     private static final String A="https://example.com/a", B="https://www.example.com/b";
-    @Test public void redirectsAndClicksDoNotAuthorizeUnrelatedDomains(){
+    @Test public void unsolicitedRedirectsAndKnownAdvertisingStayBlocked(){
         NavigationGuard g=new NavigationGuard(A);g.begin(A,false);g.finished(A);
         assertEquals(BLOCK,g.decide("https://other.example/x",false,true,false));
-        assertEquals(BLOCK,g.decide("https://other.example/x",true,false,false));
+        assertEquals(BLOCK,g.decide("https://other.example/x",false,false,false));
         assertEquals(BLOCK,g.decide("https://doubleclick.net/banner",true,false,true));
-        assertEquals(USER_LINK,g.decide("https://other.example/x",true,false,true));
+        assertEquals(BLOCK,g.decide("https://doubleclick.net/banner",false,true,true));
         assertFalse(g.acceptStarted("https://example.com.evil.example/a"));
         assertFalse(g.acceptHistory("https://other.example/x"));
         assertEquals(A,g.approved());
+    }
+    @Test public void javascriptPlayerAndTargetBlankCanRequestConfirmation(){
+        NavigationGuard g=new NavigationGuard(A);g.begin(A,false);g.finished(A);
+        String player="https://player.example/watch";
+        assertEquals(USER_LINK,g.decide(player,true,false,false));
+        assertEquals(USER_LINK,g.decide(player,false,false,true));
+        assertEquals(USER_LINK,g.decide(player,false,true,true));
+        assertEquals(A,g.approved()); // no navigation until user confirms
+        g.confirm(player,false);assertTrue(g.acceptStarted(player));g.finished(player);
+        assertEquals(A,g.back());assertNull(g.back());
+    }
+    @Test public void confirmedServerRedirectSkipsIntermediateBackEntry(){
+        NavigationGuard g=new NavigationGuard(A);g.begin(A,false);g.finished(A);
+        assertEquals(ALLOW,g.decide(B,true,false,false));g.begin(B,true);
+        String player="https://player.example/watch";
+        assertEquals(USER_LINK,g.decide(player,false,true,false));
+        assertFalse(g.acceptStarted(player));
+        g.confirm(player,true);assertTrue(g.acceptStarted(player));g.finished(player);
+        assertEquals(A,g.back());assertNull(g.back());
+    }
+    @Test public void recentNativeTapExpiresAndIsClearedByNavigation(){
+        NavigationGuard g=new NavigationGuard(A);
+        assertFalse(g.recentTap(1000));
+        g.noteTap(1000);assertTrue(g.recentTap(1600));assertFalse(g.recentTap(3501));
+        assertFalse(g.recentTap(999));g.noteTap(4000);
+        assertTrue(g.recentTap(4001));g.begin(B,true);assertFalse(g.recentTap(4002));
     }
     @Test public void approvedBackSkipsRedirects(){
         NavigationGuard g=new NavigationGuard(A);g.begin(A,false);g.finished(A);
@@ -33,6 +59,7 @@ public class NavigationGuardTest {
     }
     @Test public void sameSiteSpaNavigationWorks(){
         NavigationGuard g=new NavigationGuard(A);g.begin(A,false);g.finished(A);
+        assertEquals(ALLOW,g.decide(B,false,false,true));
         assertTrue(g.acceptHistory(B));g.history(B);assertEquals(A,g.back());
         assertTrue(NavigationGuard.sameSite("https://youtu.be/123","https://m.youtube.com/watch?v=123"));
         assertFalse(NavigationGuard.sameSite("https://foo.co.uk/a","https://bar.co.uk/a"));
