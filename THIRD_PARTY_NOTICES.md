@@ -11,7 +11,7 @@ SHIVA's application source is licensed under GNU General Public License version 
 - Python 3.11 runtime and bundled standard library, Python Software Foundation license and third-party notices: https://github.com/python/cpython/tree/v3.11.10 ; distribution and native runtime build recipes are available from the wrapper's tagged source and referenced Termux packages. 
 - Kotlin standard library (Apache-2.0): https://github.com/JetBrains/kotlin .
 - AndroidX Media3 1.5.1 (Apache-2.0), player/streaming preview: https://github.com/androidx/media/tree/1.5.1 .
-- AndroidX (Apache-2.0): https://github.com/androidx/androidx .
+- AndroidX WebKit 1.12.1 and AndroidX (Apache-2.0): https://github.com/androidx/androidx .
 - Jackson (Apache-2.0): https://github.com/FasterXML/jackson .
 - Apache Commons IO (Apache-2.0): https://github.com/apache/commons-io .
 

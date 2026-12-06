@@ -12,7 +12,9 @@ import org.xml.sax.InputSource;
 final class StreamManifest {
     static final int LIMIT=20000;
     static final class Unsupported extends IOException {
-        Unsupported(String message){super(message);}
+        final int httpCode;
+        Unsupported(String message){this(message,0);}
+        Unsupported(String message,int code){super(message);httpCode=code;}
     }
     static final class Track {
         final List<String> urls=new ArrayList<>();
@@ -41,10 +43,13 @@ final class StreamManifest {
     }
     static String kind(String url,String mime) {
         try {
-            String p=URI.create(url).getPath().toLowerCase(Locale.ROOT);
+            URI uri=URI.create(url);
+            String p=uri.getPath().toLowerCase(Locale.ROOT);
+            String query=uri.getRawQuery();
+            String q=query==null?"":query.toLowerCase(Locale.ROOT);
             String m=mime==null?"":mime.toLowerCase(Locale.ROOT);
-            if(p.endsWith(".m3u8")||m.contains("mpegurl"))return "HLS";
-            if(p.endsWith(".mpd")||m.contains("dash+xml"))return "DASH";
+            if(p.endsWith(".m3u8")||m.contains("mpegurl")||q.matches(".*(?:^|&)(?:format|type|manifest|playlist|ext)=(?:hls|m3u8)(?:&|$).*"))return "HLS";
+            if(p.endsWith(".mpd")||m.contains("dash+xml")||q.matches(".*(?:^|&)(?:format|type|manifest|ext)=(?:dash|mpd)(?:&|$).*"))return "DASH";
         }catch(Exception ignored){}
         return "";
     }

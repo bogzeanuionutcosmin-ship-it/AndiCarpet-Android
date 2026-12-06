@@ -24,6 +24,11 @@ final class MediaSelection {
         for(Observation o:observations)if(o.usable()&&(best==null||o.score()>best.score()))best=o;
         return best;
     }
+    /** Do not offer random MP4 network traffic as a video when an HLS player is known. */
+    static boolean selectable(boolean hasConfirmed,boolean confirmed,boolean hlsObserved,boolean streaming){
+        if(hasConfirmed)return confirmed;
+        return !hlsObserved||streaming;
+    }
     static boolean matches(String player,String source,String parent){
         if(player==null||player.isEmpty()||player.startsWith("blob:"))return false;
         // Exact full path AND query; distinct signed resources or ads must not be conflated.

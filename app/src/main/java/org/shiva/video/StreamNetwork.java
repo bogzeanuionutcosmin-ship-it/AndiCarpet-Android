@@ -33,7 +33,7 @@ final class StreamNetwork {
                     String next=c.getHeaderField("Location");if(next==null)throw new StreamManifest.Unsupported("Redirecționare fără destinație.");
                     url=StreamManifest.resolve(url,next);c.disconnect();continue;
                 }
-                if(code!=200)throw new StreamManifest.Unsupported("HTTP "+code+(code==401||code==403?" • acces refuzat. Autentifică-te normal dacă ai permisiune.":""));
+                if(code!=200)throw new StreamManifest.Unsupported("HTTP "+code+(code==401||code==403?" • acces refuzat. Autentifică-te normal dacă ai permisiune.":""),code);
                 String content=c.getContentType();
                 if(content!=null&&(content.toLowerCase(Locale.ROOT).startsWith("text/html")||content.toLowerCase(Locale.ROOT).startsWith("application/json")))
                     throw new StreamManifest.Unsupported("Serverul a returnat o pagină web sau JSON, nu media.");

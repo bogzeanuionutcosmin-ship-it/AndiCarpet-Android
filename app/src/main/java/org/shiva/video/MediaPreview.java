@@ -16,7 +16,7 @@ import java.io.*;
 import java.net.*;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 /** Plays the selected media resource, never an unrelated page thumbnail. */
 @UnstableApi
@@ -24,8 +24,8 @@ final class MediaPreview {
     private final Activity a;
     private final String url,kind,agent,referer,title,description,youtubeId;
     private final int width,height;
-    private final Runnable confirmed;
-    private final Consumer<String> errorReport;
+    private final Runnable confirmed,reload;
+    private final BiConsumer<Integer,String> errorReport;
     private AlertDialog dialog;
     private ExoPlayer player;
     private PlayerView playerView;
@@ -36,9 +36,9 @@ final class MediaPreview {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private boolean closed,frame,thumbnail,failed;
     MediaPreview(Activity a,String url,String kind,String agent,String referer,String title,String description,
-                 String youtubeId,int width,int height,Runnable confirmed,Consumer<String> errorReport){
+                 String youtubeId,int width,int height,Runnable confirmed,Runnable reload,BiConsumer<Integer,String> errorReport){
         this.a=a;this.url=url;this.kind=kind;this.agent=agent;this.referer=referer;this.title=title;
-        this.description=description;this.youtubeId=youtubeId;this.width=width;this.height=height;this.confirmed=confirmed;this.errorReport=errorReport;
+        this.description=description;this.youtubeId=youtubeId;this.width=width;this.height=height;this.confirmed=confirmed;this.reload=reload;this.errorReport=errorReport;
     }
     private int dp(float v){return Math.round(v*a.getResources().getDisplayMetrics().density);}
     void show(){
@@ -55,9 +55,10 @@ final class MediaPreview {
         status.setText("Se încarcă sursa selectată…");body.addView(status);
         TextView hint=new TextView(a);hint.setText("Verifică dacă acesta este clipul dorit. Confirmă doar dacă ai dreptul să-l salvezi.");hint.setTextColor(0xffa5b6cb);hint.setTextSize(12);body.addView(hint);
         dialog=new AlertDialog.Builder(a).setTitle("Preview video").setView(body)
-            .setNegativeButton("Anulează",null).setPositiveButton("Download",null).create();
+            .setNegativeButton("Anulează",null).setNeutralButton("Reîncarcă ↻",null).setPositiveButton("Download",null).create();
         dialog.setOnDismissListener(d->release());dialog.show();
         Button start=dialog.getButton(AlertDialog.BUTTON_POSITIVE);start.setEnabled(false);
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{dialog.dismiss();if(reload!=null)reload.run();});
         start.setOnClickListener(v->{if(!frame&&!(failed&&thumbnail))return;dialog.dismiss();confirmed.run();});
         if(youtubeId!=null)loadThumbnail();
         try{
@@ -78,12 +79,13 @@ final class MediaPreview {
                 @Override public void onPlayerError(PlaybackException error){
                     if(closed)return;
                     String message="Previzualizarea nu a putut fi redată. Încearcă altă sursă sau reîncarcă pagina.";
+                    int code=0;
                     for(Throwable cause=error;cause!=null;cause=cause.getCause())if(cause instanceof HttpDataSource.InvalidResponseCodeException){
-                        int code=((HttpDataSource.InvalidResponseCodeException)cause).responseCode;
-                        message=code==410||code==404?"HTTP "+code+" — sursa a expirat sau nu mai există. Reîncarcă pagina (↻).":
+                        code=((HttpDataSource.InvalidResponseCodeException)cause).responseCode;
+                        message=MediaHealth.expired(code)?"HTTP "+code+" — sursa a expirat sau nu mai există."+ (youtubeId==null?" A fost eliminată dintre sursele selectabile.":"")+" Reîncarcă pagina (↻).":
                             "HTTP "+code+" — serverul nu oferă acces la această sursă.";break;
                     }
-                    failure(message);
+                    failure(message,code);
                 }
             });
             MediaItem.Builder item=new MediaItem.Builder().setUri(url);
@@ -93,10 +95,11 @@ final class MediaPreview {
             handler.postDelayed(()->{if(!closed&&!frame&&!failed)failure("Preview: timpul de încărcare a expirat. Reîncarcă pagina sau alege altă sursă.");},22000);
         }catch(Exception|LinkageError e){failure("Playerul de previzualizare nu a putut fi pornit.");}
     }
-    private void failure(String message){
+    private void failure(String message){failure(message,0);}
+    private void failure(String message,int httpCode){
         if(closed||failed)return;failed=true;frame=false;
         if(player!=null){playerView.setPlayer(null);player.release();player=null;}playerView.setVisibility(View.GONE);
-        status.setText(message);if(errorReport!=null)errorReport.accept(message);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+        status.setText(message);if(errorReport!=null)errorReport.accept(httpCode,message);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
         if(thumbnail&&youtubeId!=null)showThumbnail();
     }
     private void showThumbnail(){

@@ -40,6 +40,15 @@ public class StreamManifestTest {
         reject(()->StreamManifest.expand("$Unknown$","v","1",1,0));
     }
     @Test public void detectsManifestTypes(){assertEquals("HLS",StreamManifest.kind(base,null));assertEquals("DASH",StreamManifest.kind("https://example.com/api","application/dash+xml"));assertEquals("",StreamManifest.kind("https://example.com/v.mp4",null));}
+    @Test public void extensionlessManifestDetectionUsesMimeOrExplicitFormat(){
+        assertEquals("HLS",StreamManifest.kind("https://media.example/api?id=1","application/vnd.apple.mpegurl; charset=utf-8"));
+        assertEquals("HLS",StreamManifest.kind("https://media.example/api?format=hls&token=123",null));
+        assertEquals("HLS",StreamManifest.kind("https://media.example/api?id=1&type=m3u8",null));
+        assertEquals("DASH",StreamManifest.kind("https://media.example/api?format=mpd",null));
+        assertEquals("",StreamManifest.kind("https://media.example/api?notformat=hls",null));
+        assertEquals("",StreamManifest.kind("https://media.example/api?token=hls",null));
+        assertEquals("",StreamManifest.kind("https://media.example/init.mp4",null));
+    }
     interface Action{void run()throws Exception;}
     void reject(Action action)throws Exception{try{action.run();fail("Expected unsupported");}catch(StreamManifest.Unsupported expected){}}
 }

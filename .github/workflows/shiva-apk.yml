@@ -2,7 +2,7 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py']
+    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/test-manifest-observation.cjs']
   workflow_dispatch:
 permissions:
   contents: write
@@ -26,7 +26,10 @@ jobs:
       - name: Fetch pinned browser filter lists
         run: python3 tools/fetch-ad-filters.py
       - name: Validate media observation script
-        run: node --check app/src/main/assets/media_observation.js
+        run: |
+          node --check app/src/main/assets/media_observation.js
+          node --check app/src/main/assets/manifest_observation.js
+          node tools/test-manifest-observation.cjs
       - name: Test and compile
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
       - name: Build privately signed APK

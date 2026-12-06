@@ -33,6 +33,13 @@ public class MediaSelectionTest {
         assertTrue(MediaSelection.excluded("https://cdn.example/ad720.m3u8","https://cdn.example/ad.m3u8",ads));
         assertFalse(MediaSelection.excluded("https://cdn.example/movie.m3u8",null,ads));
     }
+    @Test public void hlsDoesNotOfferUnrelatedNetworkOnlyMp4(){
+        assertFalse(MediaSelection.selectable(false,false,true,false));
+        assertTrue(MediaSelection.selectable(false,false,true,true));
+        assertTrue(MediaSelection.selectable(true,true,true,false));
+        assertFalse(MediaSelection.selectable(true,false,true,true));
+        assertTrue(MediaSelection.selectable(false,false,false,false));
+    }
     @Test public void refererOmitsPageAndQuery(){
         assertEquals("https://example.com/",MediaSelection.origin("https://example.com/watch?private=token"));
         assertNull(MediaSelection.origin("https://someone@example.com/"));
