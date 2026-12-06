@@ -60,6 +60,14 @@ final class NavigationGuard {
         // None of those grants an unknown domain automatic navigation permission.
         return intentional||(redirect&&loading)?Decision.USER_LINK:Decision.BLOCK;
     }
+    /** A new window is not permission to visit a different host or replay a POST. */
+    static Decision newWindowDestination(String url,boolean guard,boolean get){
+        if(!BrowserSession.safeUrl(url))return Decision.BLOCK;
+        boolean auth=BrowserAuthentication.externalRequired(url);
+        if(!guard&&!auth)return Decision.ALLOW;
+        if((!get&&!auth)||AdBlockRules.blocksNavigation(host(url)))return Decision.BLOCK;
+        return Decision.USER_LINK;
+    }
     /** A one-shot, user-authorized chain of HTTPS server redirects only. */
     static boolean chainTarget(String url){
         if(!BrowserSession.safeUrl(url)||BrowserAuthentication.sensitive(url))return false;

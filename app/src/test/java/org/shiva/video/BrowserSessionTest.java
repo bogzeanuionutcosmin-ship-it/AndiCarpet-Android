@@ -8,10 +8,28 @@ public class BrowserSessionTest {
         BrowserSession s=new BrowserSession();BrowserSession.Page first=s.selected();
         assertTrue(s.navigate(first,"https://example.com/one",true));s.rename(first,"One");
         BrowserSession.Page second=s.add("https://example.org/two");s.rename(second,"Two");
-        assertSame(second,s.selected());assertEquals(2,s.pages().size());
+        assertSame(first,s.selected());assertEquals(2,s.pages().size());
+        assertTrue(s.select(second));assertSame(second,s.selected());
         assertTrue(s.select(first));assertEquals("One",first.label());assertEquals("https://example.org/two",second.url);
         s.close(second);assertSame(first,s.selected());
         s.close(first);assertEquals(1,s.pages().size());assertEquals("",s.selected().url);
+    }
+    @Test public void allNewTabsStayInBackgroundUntilExplicitSelection(){
+        BrowserSession s=new BrowserSession();BrowserSession.Page first=s.selected();
+        s.navigate(first,"https://example.com/playing",true);s.rename(first,"Playing");
+        BrowserSession.Page blank=s.add("");
+        BrowserSession.Page link=s.add("https://example.org/article");
+        BrowserSession.Page popup=s.add("");
+        assertSame(first,s.selected());assertEquals("Playing",first.label());
+        assertEquals(4,s.pages().size());
+        s.navigate(popup,"https://example.net/popup",true);
+        assertSame(first,s.selected());
+        assertTrue(s.select(link));assertSame(link,s.selected());
+        s.close(blank);s.close(popup);assertSame(link,s.selected());
+        BrowserSession copy=new BrowserSession();
+        copy.restore(new ArrayList<>(s.pages()),s.selected().id,null);
+        assertEquals(link.id,copy.selected().id);
+        assertEquals("https://example.com/playing",copy.pages().get(0).url);
     }
     @Test public void restoreOrderSelectedAndBookmarks(){
         BrowserSession s=new BrowserSession();BrowserSession.Page a=s.selected();s.navigate(a,"https://example.com/a",true);s.rename(a,"A");

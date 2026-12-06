@@ -78,7 +78,8 @@ public class MainActivity extends Activity {
         volatile WebView view;
         ImageHold hold;
         PageTranslation translation;
-        String agent,regularAgent,selectedUrl,fallbackPage,popupOrigin;
+        String agent,regularAgent,selectedUrl,fallbackPage,popupOrigin,pendingPopupUrl;
+        BrowserSession.Page popupOpener;
         boolean authPrompt;
         long fileErrorGeneration=-1;
         long lastExpiredRefresh=-60000;
@@ -210,7 +211,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams overviewParams=new LinearLayout.LayoutParams(dp(64),dp(40));overviewParams.leftMargin=dp(4);tabLine.addView(tabOverview,overviewParams);
         tabOverview.setOnClickListener(v->showTabList());
         ImageButton addTab=UiIcons.button(this,R.drawable.ic_add,"Deschide tab nou",BLUE);
-        LinearLayout.LayoutParams plus=new LinearLayout.LayoutParams(dp(42),dp(40));plus.leftMargin=dp(4);tabLine.addView(addTab,plus);addTab.setOnClickListener(v->newTab("",true));
+        LinearLayout.LayoutParams plus=new LinearLayout.LayoutParams(dp(42),dp(40));plus.leftMargin=dp(4);tabLine.addView(addTab,plus);addTab.setOnClickListener(v->newTab(""));
         LinearLayout nav=new LinearLayout(this);addressBar=nav;nav.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,dp(48));np.setMargins(dp(8),0,dp(8),0);
         browserPanel.addView(nav,np);
@@ -271,7 +272,7 @@ public class MainActivity extends Activity {
         download.setOnClickListener(v->previewSelected());
         downloadsPanel=new DownloadsPanel(this,this::recoverFailedDownload);root.addView(downloadsPanel,new LinearLayout.LayoutParams(-1,0,1));
         downloadsPanel.setVisibility(View.GONE);
-        searchPanel=new ReverseSearchPanel(this,url->newTab(url,false));root.addView(searchPanel,new LinearLayout.LayoutParams(-1,0,1));searchPanel.setVisibility(View.GONE);
+        searchPanel=new ReverseSearchPanel(this,url->newTab(url));root.addView(searchPanel,new LinearLayout.LayoutParams(-1,0,1));searchPanel.setVisibility(View.GONE);
         activatePage(browserSession.selected(),true);
         updater=new Updater(this,ignored->{if(!destroying){UiIcons.setIcon(menu,updater!=null&&updater.available()?R.drawable.ic_menu_update:R.drawable.ic_menu,updater!=null&&updater.available()?"Meniu, actualizare disponibilă":"Meniu opțiuni SHIVA");}});
         if(state==null){handleSharedIntent(getIntent());if(getIntent().getBooleanExtra("show_downloads",false))showPanel(1);}
@@ -365,7 +366,7 @@ public class MainActivity extends Activity {
                 case 4:toggleBookmark();return true;
                 case 5:showBookmarks();return true;
                 case 6:showTabList();return true;
-                case 7:newTab("",true);return true;
+                case 7:newTab("");return true;
                 case 8:showLicenses();return true;
                 case 9:copyPage();return true;
                 case 10:sharePage();return true;
@@ -403,7 +404,7 @@ public class MainActivity extends Activity {
             .setNeutralButton("Șterge tot",(d,w)->new AlertDialog.Builder(this).setTitle("Ștergi istoricul?").setMessage("Taburile, bookmark-urile și conectările rămân.").setPositiveButton("Șterge",(x,y)->browsingHistory.clear()).setNegativeButton("Anulează",null).show());
         if(items.length==0)b.setMessage("Nicio pagină salvată.");else b.setItems(items,(d,i)->{
             BrowserHistory.Entry e=entries.get(i);new AlertDialog.Builder(this).setTitle(e.title).setItems(new String[]{"Deschide","Tab nou","Elimină din istoric"},(x,k)->{
-                if(k==0)open(e.url);else if(k==1)newTab(e.url,false);else browsingHistory.remove(e.url);
+                if(k==0)open(e.url);else if(k==1)newTab(e.url);else browsingHistory.remove(e.url);
             }).show();
         });b.show();
     }
@@ -537,7 +538,7 @@ public class MainActivity extends Activity {
     private void showLicenses(){
         new AlertDialog.Builder(this).setTitle("Licențe open-source")
             .setMessage("SHIVA • GPLv3. Motor: youtubedl-android 0.18.1 și yt-dlp "+YouTubeEngine.VERSION+". Codul sursă, licențele și instrucțiunile de compilare sunt în depozitul GitHub public.")
-            .setPositiveButton("Cod și licențe",(d,w)->newTab("https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android",false))
+            .setPositiveButton("Cod și licențe",(d,w)->newTab("https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android"))
             .setNegativeButton("Închide",null).show();
     }
     private void toggleBookmark(){
@@ -556,7 +557,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Bookmark-uri").setItems(names,(d,which)->{
             BrowserSession.Bookmark b=items.get(which);
             new AlertDialog.Builder(this).setTitle(b.label()).setMessage(b.url)
-                .setPositiveButton("Tab nou",(x,y)->newTab(b.url,false))
+                .setPositiveButton("Tab nou",(x,y)->newTab(b.url))
                 .setNeutralButton("Deschide aici",(x,y)->open(b.url))
                 .setNegativeButton("Șterge",(x,y)->{
                     new AlertDialog.Builder(this).setTitle("Șterge bookmark?").setMessage(b.label())
@@ -580,7 +581,7 @@ public class MainActivity extends Activity {
             .setPositiveButton("Șterge",(d,w)->{tabPreviews.clear();renderTabGrid();}).setNegativeButton("Anulează",null).show());
         ImageButton add=UiIcons.button(this,R.drawable.ic_add,"Tab nou",BLUE);
         LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(dp(44),dp(44));ap.leftMargin=dp(4);bar.addView(add,ap);
-        add.setOnClickListener(v->{dialog.dismiss();newTab("",true);});
+        add.setOnClickListener(v->newTab(""));
         ImageButton close=UiIcons.button(this,R.drawable.ic_close,"Închide grila",PANEL);
         LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(dp(44),dp(44));cp.leftMargin=dp(4);bar.addView(close,cp);close.setOnClickListener(v->dialog.dismiss());
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -623,8 +624,10 @@ public class MainActivity extends Activity {
                     TextView hint=label(page.url.isEmpty()?"Tab nou":TabPreviewStore.previewable(page.url)?"Deschide pentru preview":"Previzualizare ascunsă",11,MUTED);hint.setGravity(Gravity.CENTER);placeholder.addView(hint);
                     preview.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));
                 }
-                String host=BrowserCookiePolicy.host(page.url);
-                TextView domain=label(host.isEmpty()?"Pagină goală":host,11,MUTED);domain.setSingleLine(true);domain.setEllipsize(android.text.TextUtils.TruncateAt.END);domain.setPadding(dp(4),dp(5),dp(4),dp(1));card.addView(domain);
+                PageRuntime runtime=runtimes.get(page);
+                boolean pending=runtime!=null&&runtime.pendingPopupUrl!=null;
+                String host=BrowserCookiePolicy.host(pending?runtime.pendingPopupUrl:page.url);
+                TextView domain=label(host.isEmpty()?"Pagină goală":pending?"Confirmă • "+host:host,11,MUTED);domain.setSingleLine(true);domain.setEllipsize(android.text.TextUtils.TruncateAt.END);domain.setPadding(dp(4),dp(5),dp(4),dp(1));card.addView(domain);
                 View.OnClickListener select=v->{if(tabDialog!=null)tabDialog.dismiss();showPanel(0);activatePage(page,true);};
                 preview.setOnClickListener(select);name.setOnClickListener(select);domain.setOnClickListener(select);
                 preview.setContentDescription("Deschide tab "+page.label());preview.setFocusable(true);
@@ -660,17 +663,24 @@ public class MainActivity extends Activity {
         if(page!=current||!BrowserSession.safeUrl(url)||showingDownloads||showingSearch)return;
         new AlertDialog.Builder(this).setTitle("Link")
             .setItems(new String[]{"Deschide în tab nou","Deschide aici","Copiază linkul","Urmărește redirecționările"},(d,i)->{
-                if(i==0)newTab(url,false);else if(i==1)open(url);else if(i==3)offerRedirectChain(page,url);else{
+                if(i==0)newTab(url);else if(i==1)open(url);else if(i==3)offerRedirectChain(page,url);else{
                     ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Link",url));toast("Link copiat.");
                 }
             }).setNegativeButton("Anulează",null).show();
     }
-    private BrowserSession.Page newTab(String url,boolean focus){
+    private BrowserSession.Page newTab(String url){
         BrowserSession.Page p=browserSession.add(DirectFileLink.downloadUrl(url));
         if(p==null){toast("Maximum "+BrowserSession.MAX_TABS+" taburi. Închide unul pentru a continua.");return null;}
-        showPanel(0);activatePage(p,true);
-        if(focus&&url.isEmpty()){address.requestFocus();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(address,InputMethodManager.SHOW_IMPLICIT);}
+        // Lazy background tab: no WebView, panel change, keyboard or playback until selected.
+        renderTabs(false);saveSession(true);toast("Tab nou în fundal");
         return p;
+    }
+    private PageRuntime createPageRuntime(BrowserSession.Page page){
+        PageRuntime runtime=new PageRuntime(page);runtimes.put(page,runtime);
+        runtime.view=new WebView(this);runtime.view.setBackgroundColor(ThemePrefs.color(this,BG));
+        runtime.view.setVisibility(View.GONE);
+        pageHost.addView(runtime.view,new FrameLayout.LayoutParams(-1,-1));configureBrowser(runtime);
+        return runtime;
     }
     private void activatePage(BrowserSession.Page page,boolean load){
         if(page==null||!browserSession.select(page))return;
@@ -681,15 +691,14 @@ public class MainActivity extends Activity {
             current.view.onPause();current.view.setVisibility(View.GONE);
         }
         PageRuntime runtime=runtimes.get(page);boolean create=runtime==null;
-        if(create){
-            runtime=new PageRuntime(page);runtimes.put(page,runtime);
-            runtime.view=new WebView(this);runtime.view.setBackgroundColor(ThemePrefs.color(this,BG));
-            pageHost.addView(runtime.view,new FrameLayout.LayoutParams(-1,-1));configureBrowser(runtime);
-        }
+        if(create)runtime=createPageRuntime(page);
         current=runtime;runtime.lastUsed=SystemClock.elapsedRealtime();web=runtime.view;web.setVisibility(View.VISIBLE);
         if(active&&!showingDownloads&&!showingSearch)web.onResume();else web.onPause();
         address.setText(page.url);address.clearFocus();downloadReady();
         renderTabs(true);refreshSources();renderProgress(runtime);saveSession(false);
+        if(runtime.pendingPopupUrl!=null){
+            PageRuntime pending=runtime;handler.post(()->promptPendingPopup(pending));
+        }
         if(create&&load&&!page.url.isEmpty()){
             if(BrowserAuthentication.externalRequired(page.url)){PageRuntime auth=runtime;handler.post(()->{if(auth==current&&!auth.closed)offerAuthentication(auth,page.url);});}
             else{runtime.navigation.begin(page.url,false);applySite(runtime,page.url);web.loadUrl(page.url);}
@@ -836,9 +845,48 @@ public class MainActivity extends Activity {
             .setPositiveButton("Deschide tabul",(dialog,which)->openAuthenticatedBrowser(url))
             .setNegativeButton("Anulează",null).show();
     }
+    private boolean canPromptPopup(PageRuntime p){
+        return p!=null&&!p.closed&&p.popup&&p.state.url.isEmpty()&&p.pendingPopupUrl!=null&&current!=null&&
+            (p==current||current.state==p.popupOpener)&&active&&!showingDownloads&&!showingSearch&&lockOverlay==null&&!isFinishing();
+    }
+    private boolean queuePopupTarget(PageRuntime p,String url,boolean get){
+        if(!p.popup||!p.state.url.isEmpty()||!BrowserSession.safeUrl(url))return false;
+        if(p.pendingPopupUrl!=null)return true;
+        NavigationGuard.Decision decision=NavigationGuard.newWindowDestination(url,p.guardNavigation,get);
+        if(decision==NavigationGuard.Decision.ALLOW)return false;
+        if(decision==NavigationGuard.Decision.BLOCK){
+            p.blockedRedirects++;
+            handler.post(()->{if(!p.closed&&p.state.url.isEmpty()&&p.pendingPopupUrl==null)closePage(p.state);});
+            return true;
+        }
+        // Keep only the first unapproved destination in memory; no hidden loading or token persistence.
+        p.pendingPopupUrl=url;
+        renderTabs(false);
+        handler.post(()->promptPendingPopup(p));
+        return true;
+    }
+    private void promptPendingPopup(PageRuntime p){
+        if(!canPromptPopup(p)||p.linkPrompt||p.authPrompt)return;
+        String raw=p.pendingPopupUrl;
+        if(BrowserAuthentication.externalRequired(raw)){offerAuthentication(p,raw);return;}
+        String target=DirectFileLink.downloadUrl(raw);
+        p.requestedLinks++;p.linkPrompt=true;
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Deschizi această pagină în tab nou?")
+            .setMessage("Destinație: "+Uri.parse(raw).getHost()+"\nTabul curent rămâne selectat.")
+            .setPositiveButton("Deschide",(dialog,which)->{
+                if(p.closed)return;
+                p.pendingPopupUrl=null;p.popupOpener=null;
+                p.approvedLinks++;p.navigation.confirm(target,false);loadApproved(p,target);
+            }).setNegativeButton("Anulează",null).create();
+        d.setOnDismissListener(dialog->{
+            p.linkPrompt=false;
+            if(!p.closed&&p.pendingPopupUrl!=null)closePage(p.state);
+        });
+        d.show();
+    }
     private void offerAuthentication(PageRuntime p,String url){offerAuthentication(p,url,false);}
     private void offerAuthentication(PageRuntime p,String url,boolean manuallyEntered){
-        if(p==null||p.closed||p.authPrompt||p!=current||isFinishing()||lockOverlay!=null)return;
+        if(p==null||p.closed||p.authPrompt||(p!=current&&!canPromptPopup(p))||isFinishing()||lockOverlay!=null)return;
         String origin=manuallyEntered?null:p.popupOrigin!=null?p.popupOrigin:p.state.url;
         String handoff=BrowserAuthentication.handoff(origin,url);
         p.authPrompt=true;BrowserCookiePolicy.flush();
@@ -851,7 +899,10 @@ public class MainActivity extends Activity {
                 if(p.popup&&!p.closed)closePage(p.state);
                 openExternalBrowser(handoff);
             }).setNegativeButton("Rămâi aici",(dialog,which)->{if(p.popup&&!p.closed)closePage(p.state);}).create();
-        d.setOnDismissListener(dialog->p.authPrompt=false);d.show();
+        d.setOnDismissListener(dialog->{
+            p.authPrompt=false;
+            if(!p.closed&&p.pendingPopupUrl!=null)closePage(p.state);
+        });d.show();
     }
     private void confirmExternalLink(PageRuntime p,String url,boolean continuation){
         if(p.linkPrompt||p!=current||!active||showingDownloads||showingSearch||!BrowserSession.safeUrl(url))return;
@@ -868,7 +919,7 @@ public class MainActivity extends Activity {
             .setNeutralButton(chain?"Urmărește lanțul":"Tab nou",(dialog,which)->{
                 if(p!=current||p.closed)return;
                 p.approvedLinks++;
-                if(!chain){newTab(target,false);return;}
+                if(!chain){newTab(target);return;}
                 p.navigation.confirm(target,true);
                 if(!p.navigation.startRedirectChain(target,SystemClock.uptimeMillis())){toast("Redirecționarea necesită confirmare individuală.");return;}
                 loadApproved(p,target);
@@ -909,18 +960,22 @@ public class MainActivity extends Activity {
                 if(page!=current||!active||customVideo!=null){callback.onCustomViewHidden();return;}
                 customVideo=content;customVideoCallback=callback;activityRoot.addView(content,new FrameLayout.LayoutParams(-1,-1));setFullscreen(true);
             }
-            @Override public void onHideCustomView(){hideCustomVideo();}
+            @Override public void onHideCustomView(){if(page==current)hideCustomVideo();}
             @Override public void onProgressChanged(WebView w,int n){if(page.closed||w!=page.view)return;page.progress=n;renderProgress(page);}
             @Override public void onReceivedTitle(WebView w,String title){
                 if(!page.closed&&w==page.view&&BrowserSession.safeUrl(page.state.url)&&browserSession.rename(page.state,title)){renderTabs(page==current);saveSession(false);}
             }
             @Override public boolean onCreateWindow(WebView w,boolean dialog,boolean gesture,Message msg){
                 if(page.closed||w!=page.view)return false;
-                if(!gesture||page!=current||page.closed||showingDownloads||showingSearch||!(msg.obj instanceof WebView.WebViewTransport)){page.blockedPopups++;return false;}
+                if(!gesture||page!=current||!active||lockOverlay!=null||page.closed||showingDownloads||showingSearch||!(msg.obj instanceof WebView.WebViewTransport)){page.blockedPopups++;return false;}
                 BrowserSession.Page p=browserSession.add("");
                 if(p==null){toast("Numărul maxim de taburi a fost atins.");return false;}
-                activatePage(p,false);current.popup=true;current.popupOrigin=page.state.url;
-                ((WebView.WebViewTransport)msg.obj).setWebView(web);msg.sendToTarget();return true;
+                // WebView needs a real transport for window.open/target=_blank, but it stays hidden.
+                PageRuntime child=createPageRuntime(p);
+                child.popup=true;child.popupOrigin=page.state.url;child.popupOpener=page.state;
+                child.view.onPause();
+                ((WebView.WebViewTransport)msg.obj).setWebView(child.view);msg.sendToTarget();
+                renderTabs(false);saveSession(true);toast("Tab nou în fundal");return true;
             }
             @Override public void onCloseWindow(WebView window){if(!page.closed&&window==page.view&&page.popup)closePage(page.state);}
         });
@@ -931,13 +986,11 @@ public class MainActivity extends Activity {
                 Uri uri=req.getUrl();String targetUrl=uri.toString();
                 if(BrowserSession.safeUrl(targetUrl)){
                     if(!req.isForMainFrame())return false;
+                    if(queuePopupTarget(page,targetUrl,"GET".equals(req.getMethod())))return true;
                     if(BrowserAuthentication.externalRequired(targetUrl)){
                         boolean intentional=req.hasGesture()||req.isRedirect()&&page.navigation.loading()||page.popup&&page.state.url.isEmpty()||page.navigation.recentTap(SystemClock.uptimeMillis());
                         if(intentional&&page==current)offerAuthentication(page,targetUrl);else page.blockedRedirects++;
                         return true;
-                    }
-                    if(page.popup&&page.state.url.isEmpty()){
-                        if(page.guardNavigation){if(page==current)confirmExternalLink(page,targetUrl,false);return true;}
                     }
                     if(page==current&&active&&!showingDownloads&&!showingSearch&&page.guardNavigation&&
                             page.navigation.followRedirect(targetUrl,req.isRedirect(),"GET".equals(req.getMethod()),SystemClock.uptimeMillis())){
@@ -978,7 +1031,12 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap icon){
                 if(page.closed||w!=page.view)return;
-                if(BrowserAuthentication.externalRequired(url)){w.stopLoading();if(page==current)offerAuthentication(page,url);return;}
+                if(page.pendingPopupUrl!=null){w.stopLoading();return;}
+                if(BrowserAuthentication.externalRequired(url)){
+                    w.stopLoading();
+                    if(!queuePopupTarget(page,url,false)&&page==current)offerAuthentication(page,url);
+                    return;
+                }
                 if(page.guardNavigation&&!page.navigation.acceptStarted(url)){
                     if(!BrowserSession.safeUrl(url)){w.stopLoading();return;}
                     boolean tapped=page==current&&page.navigation.recentTap(SystemClock.uptimeMillis());

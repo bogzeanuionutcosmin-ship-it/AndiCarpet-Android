@@ -44,13 +44,16 @@ final class BrowserSession {
     Page selected(){return selected;}
     Page add(String url){
         if(pages.size()>=MAX_TABS||!(BLANK.equals(url)||safeUrl(url)))return null;
-        Page page=new Page(UUID.randomUUID().toString(),url,"");pages.add(page);selected=page;return page;
+        Page page=new Page(UUID.randomUUID().toString(),url,"");pages.add(page);
+        // Creating a tab never steals selection; only an explicit select does.
+        if(selected==null)selected=page;
+        return page;
     }
     boolean select(Page page){if(!pages.contains(page))return false;selected=page;return true;}
     boolean close(Page page){
         int index=pages.indexOf(page);if(index<0)return false;
         pages.remove(index);
-        if(pages.isEmpty()){add("");return true;}
+        if(pages.isEmpty()){selected=null;add("");return true;}
         if(page==selected)selected=pages.get(Math.min(index,pages.size()-1));
         return true;
     }

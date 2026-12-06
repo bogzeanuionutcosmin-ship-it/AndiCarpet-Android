@@ -16,6 +16,14 @@ public class NavigationGuardTest {
         assertFalse(g.acceptHistory("https://other.example/x"));
         assertEquals(A,g.approved());
     }
+    @Test public void backgroundWindowStillRequiresGuardedDestinationApproval(){
+        assertEquals(USER_LINK,NavigationGuard.newWindowDestination("https://player.example/watch",true,true));
+        assertEquals(BLOCK,NavigationGuard.newWindowDestination("https://doubleclick.net/banner",true,true));
+        assertEquals(BLOCK,NavigationGuard.newWindowDestination("https://player.example/form",true,false));
+        assertEquals(BLOCK,NavigationGuard.newWindowDestination("http://player.example/watch",false,true));
+        assertEquals(ALLOW,NavigationGuard.newWindowDestination("https://player.example/watch",false,true));
+        assertEquals(USER_LINK,NavigationGuard.newWindowDestination("https://accounts.google.com/signin",false,true));
+    }
     @Test public void javascriptPlayerAndTargetBlankCanRequestConfirmation(){
         NavigationGuard g=new NavigationGuard(A);g.begin(A,false);g.finished(A);
         String player="https://player.example/watch";
