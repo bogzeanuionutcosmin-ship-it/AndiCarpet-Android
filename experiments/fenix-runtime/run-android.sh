@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Disposable emulator only. Never run this script against a user's phone.
+set -euo pipefail
+test -e /dev/kvm
+sudo chmod a+rw /dev/kvm
+export ANDROID_USER_HOME="$RUNNER_TEMP/fenix-android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+export ANDROID_SERIAL=emulator-5554
+mkdir -p "$ANDROID_AVD_HOME"
+work="$RUNNER_TEMP/fenix-runtime"
+mkdir -p "$work"
+emulator_bin="$ANDROID_HOME/emulator/emulator"
+echo no | timeout --kill-after=5s 60s avdmanager create avd --force --name shiva-fenix --path "$ANDROID_AVD_HOME/shiva-fenix.avd" --package 'system-images;android-35;google_apis;x86_64'
+timeout --kill-after=3s 15s "$emulator_bin" -list-avds | grep -Fx shiva-fenix
+adb start-server
+"$emulator_bin" -avd shiva-fenix -port 5554 -accel on -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim > "$work/emulator.log" 2>&1 &
+emulator_pid=$!
+server_pid=''
+cleanup() {
+  local rc=$?
+  if [[ "$rc" != 0 ]]; then
+    cat "$work/events.jsonl" 2>/dev/null || true
+    cat "$work/failure-ui.xml" 2>/dev/null || true
+    tail -100 "$work/emulator.log" || true
+  fi
+  if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; fi
+  timeout --kill-after=3s 10s adb emu kill || true
+  kill "$emulator_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
+deadline=$((SECONDS+300))
+while [[ "$(timeout 5s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" != 1 ]]; do
+  kill -0 "$emulator_pid" || { echo 'Emulator exited'; exit 1; }
+  ((SECONDS<deadline)) || { echo 'Emulator boot timed out'; exit 1; }
+  sleep 3
+done
+adb shell input keyevent 82
+# APK downloaded from exact Mozilla release archive URL; verify APK integrity
+# and record its digest/certificate. No re-signing or release from this job.
+version=161.0
+url="https://archive.mozilla.org/pub/fenix/releases/$version/android/fenix-$version-android-x86_64/fenix-$version.multi.android-x86_64.apk"
+curl --fail --silent --show-error --retry 3 --max-time 240 --proto '=https' "$url" -o "$work/firefox.apk"
+sha256sum "$work/firefox.apk"
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$work/firefox.apk"
+"$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$work/firefox.apk" > "$work/badging.txt"
+grep -m1 "package: name='org.mozilla.firefox'" "$work/badging.txt"
+timeout --kill-after=5s 180s adb install "$work/firefox.apk"
+# Empty fixture-only emulator profile. No actual user accounts or cookies.
+adb shell pm clear org.mozilla.firefox | grep -Fx Success
+bash experiments/firefox-addon/generate-fixture.sh "$work/media"
+: > "$work/events.jsonl"
+node experiments/fenix-runtime/fixture.cjs "$work/media" "$work/events.jsonl" > "$work/fixture.log" 2>&1 &
+server_pid=$!
+for _ in {1..20}; do
+  if grep -Fq 'Fenix fixture ready' "$work/fixture.log"; then break; fi
+  sleep 1
+done
+grep -Fq 'Fenix fixture ready' "$work/fixture.log"
+adb reverse tcp:18080 tcp:18080
+python3 experiments/fenix-runtime/android-test.py "$work/events.jsonl" "$work/media/video-2160.mp4" "$work"

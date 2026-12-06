@@ -1,0 +1,37 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { createFixture } = require('./fixture.cjs');
+test('standalone browser fixture requires persistent first-party session, serves exact bytes and logs only fixed route metadata', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiva-fenix-'));
+  const content = Buffer.from('synthetic media bytes');
+  await fs.writeFile(path.join(dir, 'video-2160.mp4'), content);
+  const events = [];
+  const server = createFixture(dir, event => events.push(event));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    assert.match(await (await fetch(base + '/watch')).text(), /Fixture signed out/);
+    assert.equal((await fetch(base + '/media/video-2160.mp4')).status, 403);
+    const login = await fetch(base + '/login', {method:'POST', redirect:'manual'});
+    assert.equal(login.status, 303);
+    assert.match(login.headers.get('set-cookie'), /Max-Age=3600; HttpOnly; SameSite=Lax/);
+    const headers = {cookie: login.headers.get('set-cookie').split(';')[0]};
+    assert.match(await (await fetch(base + '/watch', {headers})).text(), /target="_blank"/);
+    assert.match(await (await fetch(base + '/second', {headers})).text(), /Fixture session active/);
+    const file = await fetch(base + '/media/video-2160.mp4', {headers});
+    assert.equal(file.status, 200);
+    assert.match(file.headers.get('content-disposition'), /shiva-fenix-fixture-2160.mp4/);
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), content);
+    assert.equal((await fetch(base + '/media/video-2160.mp4?secret=example', {headers})).status, 404);
+    for (let i = 0; i < 50 && !events.some(e => e.route === '/media/video-2160.mp4' && e.authorized && e.status === 200); i++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(events.filter(e => e.route === '/login').length, 1);
+    assert.ok(events.some(e => e.route === '/second' && e.authorized));
+    assert.ok(events.some(e => e.route === '/media/video-2160.mp4' && e.authorized && e.status === 200));
+    assert.doesNotMatch(JSON.stringify(events), /secret|demo|shiva_fenix_fixture/);
+  } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await fs.rm(dir, {recursive:true, force:true}); }
+});
