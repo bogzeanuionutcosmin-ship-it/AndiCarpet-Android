@@ -13,7 +13,8 @@ final class MediaSelection {
         Observation(String u,double area,double duration,double time,int w,int h,int ready,boolean playing,boolean ad){
             url=u;this.area=area;this.duration=duration;this.time=time;width=w;height=h;this.ready=ready;this.playing=playing;this.ad=ad;
         }
-        boolean usable(){return url!=null&&!url.isEmpty()&&!ad&&!advertising(url)&&area>=2400&&ready>=1&&width>0&&height>0;}
+        boolean visible(){return !ad&&!advertising(url)&&Double.isFinite(area)&&area>=2400;}
+        boolean usable(){return visible()&&url!=null&&!url.isEmpty()&&ready>=1&&width>0&&height>0;}
         double score(){return area*(playing?1.5:1.0)*(duration>=30?1.15:1.0)*(time>0?1.08:1.0);}
     }
     static boolean advertising(String url){
@@ -22,6 +23,12 @@ final class MediaSelection {
     static Observation primary(List<Observation> observations){
         Observation best=null;
         for(Observation o:observations)if(o.usable()&&(best==null||o.score()>best.score()))best=o;
+        return best;
+    }
+    /** A visible player exists even with preload=none and no currentSrc yet. */
+    static Observation preferredPlayer(List<Observation> observations){
+        Observation best=null;
+        for(Observation o:observations)if(o.visible()&&(best==null||o.score()>best.score()))best=o;
         return best;
     }
     /** Do not offer random MP4 network traffic as a video when an HLS player is known. */

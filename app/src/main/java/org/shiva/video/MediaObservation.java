@@ -20,8 +20,8 @@ final class MediaObservation {
         if(player||stream){
             String resolution=height>0?" ("+height+"p redare)":"";
             return youtube?"YouTube: flux de redare"+resolution+"; fără fișier descărcabil detectat.":
-                "Player/flux detectat"+resolution+"; lipsește o sursă compatibilă.";
+                "Player/flux detectat"+resolution+" • încearcă Play dacă sursa lipsește.";
         }
-        return youtube?"Pornește clipul YouTube. Redarea nu garantează descărcarea.":"Pornește un videoclip pentru detectare";
+        return youtube?"Pornește clipul YouTube. Redarea nu garantează descărcarea.":"Caut automat video • Play dacă sursa lipsește";
     }
 }
