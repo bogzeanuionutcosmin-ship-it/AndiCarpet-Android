@@ -21,21 +21,51 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Test and compile personal APK
-        run: gradle --no-daemon :app:testReleaseUnitTest :app:assembleRelease --stacktrace
-      - name: Verify APK
+      - name: Test and compile
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
+      - name: Build privately signed APK
+        id: stable
+        env:
+          SHIVA_SIGNING_MASTER: ${{ secrets.SHIVA_SIGNING_MASTER }}
         run: |
+          set -euo pipefail
+          if [ -z "$SHIVA_SIGNING_MASTER" ]; then
+            echo "Signing setup required. No APK published." >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${#SHIVA_SIGNING_MASTER}" -lt 32 ] || [[ "$SHIVA_SIGNING_MASTER" == *$'\n'* ]] || [[ "$SHIVA_SIGNING_MASTER" == *$'\r'* ]]; then
+            echo "A single-line, randomly generated secret of at least 32 characters is required."
+            exit 1
+          fi
+          umask 077
+          export SHIVA_KEY_FILE="$RUNNER_TEMP/shiva-release.p12"
+          trap 'rm -f "$SHIVA_KEY_FILE"' EXIT
+          ENCRYPTED=signing/shiva-release.p12.gpg
+          if [ -f "$ENCRYPTED" ]; then
+            printf '%s\n' "$SHIVA_SIGNING_MASTER" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --output "$SHIVA_KEY_FILE" --decrypt "$ENCRYPTED"
+          else
+            # The first build creates a dedicated private key. Only encrypted ciphertext is committed.
+            git fetch origin main
+            test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+            keytool -genkeypair -storetype PKCS12 -keystore "$SHIVA_KEY_FILE" -storepass:env SHIVA_SIGNING_MASTER -keypass:env SHIVA_SIGNING_MASTER -alias shiva -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=SHIVA Video Downloader"
+            mkdir -p signing
+            printf '%s\n' "$SHIVA_SIGNING_MASTER" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --symmetric --cipher-algo AES256 --output "$ENCRYPTED" "$SHIVA_KEY_FILE"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$ENCRYPTED"
+            git commit -m "Save encrypted SHIVA signing key"
+            git push origin HEAD:main
+          fi
+          gradle --no-daemon :app:assembleRelease --stacktrace
           cp app/build/outputs/apk/release/app-release.apk SHIVA-Video-Downloader.apk
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
           "$APKSIGNER" verify --verbose --print-certs SHIVA-Video-Downloader.apk
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: SHIVA-APK
-          path: SHIVA-Video-Downloader.apk
-      - name: Publish personal SHIVA release
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Publish SHIVA release
+        if: steps.stable.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$((1000 + GITHUB_RUN_NUMBER))
-          gh release create "shiva-personal-$VERSION" SHIVA-Video-Downloader.apk --target "$GITHUB_SHA" --latest=false --title "SHIVA Video Downloader • $VERSION" --notes "Personal test build. Built-in updates; fixed public test certificate (not suitable for production). Install only from this repository."
+          gh release create "shiva-stable-$VERSION" SHIVA-Video-Downloader.apk --target "$(git rev-parse HEAD)" --latest=false --title "SHIVA Video Downloader • $VERSION" --notes "Privately signed APK. Updates via the browser and Android installer. No permission to install packages requested by SHIVA."

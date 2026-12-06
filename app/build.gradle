@@ -2,37 +2,38 @@ plugins { id 'com.android.application' }
 
 def buildNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
 def releaseVersion = 1000 + buildNumber
+def releaseKeyFile = System.getenv('SHIVA_KEY_FILE')
+def releasePassword = System.getenv('SHIVA_SIGNING_MASTER')
 
 android {
     namespace 'org.shiva.video'
     compileSdk 35
     defaultConfig {
-        applicationId 'org.shiva.video.personal'
+        applicationId 'org.shiva.video'
         minSdk 29
         targetSdk 35
         versionCode releaseVersion
-        versionName "0.3.${buildNumber}"
+        versionName "0.4.${buildNumber}"
     }
     signingConfigs {
-        personalTest {
-            storeFile rootProject.file('signing/shiva-public-test.p12')
-            storePassword 'shiva-public-test'
-            keyAlias 'shiva-test'
-            keyPassword 'shiva-public-test'
-            storeType 'PKCS12'
+        if (releaseKeyFile && releasePassword) {
+            release {
+                storeFile file(releaseKeyFile)
+                storePassword releasePassword
+                keyAlias 'shiva'
+                keyPassword releasePassword
+                storeType 'PKCS12'
+            }
         }
     }
     buildTypes {
-        debug {
-            applicationIdSuffix '.debug'
-        }
+        debug { applicationIdSuffix '.debug' }
         release {
-            signingConfig signingConfigs.personalTest
+            if (releaseKeyFile && releasePassword) signingConfig signingConfigs.release
             minifyEnabled false
         }
     }
 }
 dependencies {
-    implementation 'androidx.core:core:1.15.0'
     testImplementation 'junit:junit:4.13.2'
 }

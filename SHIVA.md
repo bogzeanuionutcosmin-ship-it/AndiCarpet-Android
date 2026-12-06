@@ -1,13 +1,14 @@
-# SHIVA Video Downloader — personal test edition
+# SHIVA Video Downloader
 
-One-screen HTTPS browser, download button, selector of detected direct video sources and real resolution where available. Highest known resolution is selected initially. Downloads go to Android Downloads.
+One-screen HTTPS browser, download button, selector of detected direct video sources and measured resolution where available. Highest known resolution is selected initially. Downloads go to Android Downloads.
 
-## Install once, update in the app
-No GitHub CLI, repository secrets or separate PC setup is necessary. The personal edition is intentionally signed with a fixed **public test key**, used only with package `org.shiva.video.personal`. It is not a secure production signing identity. Anyone can sign APKs with this key; install only the APKs from this repository. A future production edition must have a different signing identity and package name. The old experimental app can coexist with this edition or be uninstalled. No changes were made to existing AndiCarpet releases.
+## Play Protect report and remediation
+The personal test APK (shiva-personal-1009) was blocked by Play Protect. Do not install it or disable Play Protect. The exact detection reason is unknown. The publicly exposed test signing identity has been withdrawn; no builds use it. The app no longer requests REQUEST_INSTALL_PACKAGES or contains an internal APK installer/provider. The Update button checks the official GitHub release feed and opens its exact download link in the user's browser. Android handles all installation and signature verification. Do not attempt to circumvent a Play Protect classification; if an appropriately signed revised APK is still incorrectly blocked, use Google's official developer appeal process.
 
-The workflow tests the app, compiles and verifies the APK, then publishes under `shiva-personal-<versionCode>`. Each version code is 1000 + GitHub Actions run number. The app checks for newer personal releases on startup and via Update. It accepts only the expected GitHub release URL and APK name, checks GitHub’s SHA-256 asset digest, package/version/certificate and launches the Android installer. Android requires user confirmation; silent installation is not supported. The first update may require granting SHIVA permission to install apps. A public certificate cannot authenticate the publisher; the HTTPS repository is the trusted distribution source.
+## One-time signing setup — no CLI
+In repository Settings > Secrets and variables > Actions, select New repository secret. Name it SHIVA_SIGNING_MASTER and use a strong single-line randomly generated password of at least 32 characters (use a password manager). Save the password securely outside GitHub too. Never send it in chat or commit it. The workflow uses the password to create a dedicated private APK signing key once, with the key backed up only as encrypted GPG ciphertext in the repo. It decrypts that same key for each build. Do not rotate or lose the password after this setup. No signed APK is published without the secret. The earlier experimental APKs and their test key are not suitable for use.
 
-## Current limitations
-The selector only reports dimensions actually read from HTML video metadata or a bounded media probe. Sources may represent different videos. HLS, DASH, fragmented audio/video merging, conversion and frame-by-frame playback are not yet implemented. DRM is not supported. Download only authorized content. Device installation/update testing is still needed.
+A new private-key version may require one clean installation because earlier previews were signed with other keys. Old shared Downloads files are separate from app data. Updates require Android confirmation. Neither device testing nor a guarantee against Play Protect flags is implied by a successful CI build.
 
-The earlier private-key setup script is retained for reference but is no longer used for personal builds. Do not run it for this edition.
+## Limitations
+Real dimensions where available. Sources can represent different videos. HLS, DASH, fragmented audio/video merging, conversion and frame-by-frame playback remain unimplemented. DRM is not supported. Download only authorized content.
