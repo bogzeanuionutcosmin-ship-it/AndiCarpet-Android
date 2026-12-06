@@ -38,6 +38,7 @@ jobs:
       - name: Build isolated debug test application
         run: gradle -p experiments/geckoview --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Test browser sessions, private isolation, pre-play metadata and persisted login
+        timeout-minutes: 18
         shell: bash
         run: |
           set -euo pipefail
@@ -47,36 +48,47 @@ jobs:
           emulator_bin="$ANDROID_HOME/emulator/emulator"
           test -x "$emulator_bin"
           "$emulator_bin" -version
-          echo no | avdmanager create avd --force --name shiva-probe --package 'system-images;android-35;google_apis;x86_64'
-          "$emulator_bin" -avd shiva-probe -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          echo "::group::Create AVD and start ADB"
+          echo no | timeout --kill-after=5s 60s avdmanager create avd --force --name shiva-probe --package 'system-images;android-35;google_apis;x86_64'
+          timeout --kill-after=5s 15s adb start-server
+          echo "::endgroup::"
+          "$emulator_bin" -avd shiva-probe -port 5554 -accel on -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           cleanup() {
             local rc=$?
             if [[ "$rc" != 0 ]]; then
-              adb logcat -d -t 300 || true
+              timeout --kill-after=3s 10s adb devices -l || true
+              timeout --kill-after=3s 10s adb -s emulator-5554 logcat -d -t 300 || true
               tail -100 "$RUNNER_TEMP/emulator.log" || true
             fi
-            adb emu kill || true
+            timeout --kill-after=3s 10s adb -s emulator-5554 emu kill || true
             kill "$emulator_pid" 2>/dev/null || true
           }
           trap cleanup EXIT
-          for ((attempt=0; attempt<100; attempt++)); do
+          echo "::group::Wait for emulator boot"
+          deadline=$((SECONDS+300))
+          booted=false
+          while ((SECONDS<deadline)); do
             kill -0 "$emulator_pid" || { echo "Emulator exited before boot"; exit 1; }
-            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r" || true)" == 1 ]]; then
-              break
+            if [[ "$(timeout --kill-after=2s 5s adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d "\r" || true)" == 1 ]]; then
+              booted=true; break
             fi
             sleep 3
           done
-          [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]
-          adb shell input keyevent 82
-          adb install -r experiments/geckoview/app/build/outputs/apk/debug/app-debug.apk
-          adb install -r experiments/geckoview/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          adb shell pm clear org.shiva.geckoprobe
+          if [[ "$booted" != true ]]; then echo "Emulator did not boot in 300 seconds"; exit 1; fi
+          echo "::endgroup::"
+          echo "::group::Install and initialize probe"
+          timeout --kill-after=5s 20s adb -s emulator-5554 shell input keyevent 82
+          timeout --kill-after=5s 120s adb -s emulator-5554 install -r experiments/geckoview/app/build/outputs/apk/debug/app-debug.apk
+          timeout --kill-after=5s 120s adb -s emulator-5554 install -r experiments/geckoview/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          timeout --kill-after=5s 30s adb -s emulator-5554 shell pm clear org.shiva.geckoprobe
+          echo "::endgroup::"
           run_probe() {
             local method="$1"
-            timeout 240 adb shell am instrument -w -r -e class "org.shiva.geckoprobe.ProbeTest#$method" org.shiva.geckoprobe.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/$method.log"
+            echo "Running Android test: $method"
+            timeout --kill-after=5s 240s adb -s emulator-5554 shell am instrument -w -r -e class "org.shiva.geckoprobe.ProbeTest#$method" org.shiva.geckoprobe.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/$method.log"
             grep -F 'OK (1 test)' "$RUNNER_TEMP/$method.log"
           }
           run_probe testSessionIsolationAndMedia
-          adb shell am force-stop org.shiva.geckoprobe
+          timeout --kill-after=5s 30s adb -s emulator-5554 shell am force-stop org.shiva.geckoprobe
           run_probe testAfterProcessRestart
