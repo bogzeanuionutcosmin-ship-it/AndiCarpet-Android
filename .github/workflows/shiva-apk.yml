@@ -2,7 +2,7 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-page-translation.cjs']
+    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-page-translation.cjs', 'tools/test-shiva-android-runtime.sh']
   workflow_dispatch:
     inputs:
       publish:
@@ -36,7 +36,7 @@ jobs:
       - name: Install Android and native build tools
         uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1"
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1 emulator system-images;android-35;google_apis;x86_64"
       - name: Verify native MP3 encoding
         run: |
           SHINE=app/src/main/cpp/shine/src/lib
@@ -54,6 +54,15 @@ jobs:
           node tools/test-page-translation.cjs
       - name: Test and compile
         run: gradle --no-daemon :app:testDebugUnitTest --stacktrace
+      - name: Build debug runtime tests
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+      - name: Install Linux emulator runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6
+      - name: Validate SHIVA runtime before publishing
+        timeout-minutes: 18
+        run: bash tools/test-shiva-android-runtime.sh
       - name: Build privately signed APK
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         id: stable
