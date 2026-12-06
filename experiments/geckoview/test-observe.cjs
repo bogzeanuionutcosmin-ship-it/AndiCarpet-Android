@@ -3,6 +3,11 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, 'app/src/main/assets/probe/observe.js'), 'utf8');
+const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, 'app/src/main/assets/probe/manifest.json'), 'utf8'));
+assert.deepEqual([...manifest.permissions].sort(), ['geckoViewAddons', 'nativeMessaging', 'nativeMessagingFromContent']);
+assert.deepEqual(manifest.content_scripts[0].matches, ['http://127.0.0.1/media']);
+assert.equal(manifest.content_scripts[0].all_frames, false);
+
 function run({origin = 'http://127.0.0.1:18080', pathname = '/media', search = '', hash = '', subframe = false, heights = ['480', '2160']} = {}) {
     const messages = [];
     const window = {};

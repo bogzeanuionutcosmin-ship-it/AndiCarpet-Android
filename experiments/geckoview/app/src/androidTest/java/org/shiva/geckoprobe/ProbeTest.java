@@ -37,15 +37,9 @@ public final class ProbeTest {
             (ProbeActivity.ORIGIN + path).equals(tab.location));
     }
 
-    @Test public void testSessionIsolationAndMedia() throws Exception {
+    @Test public void testSessionIsolation() throws Exception {
         try (FixtureServer fixture = new FixtureServer();
              ActivityScenario<ProbeActivity> scenario = ActivityScenario.launch(ProbeActivity.class)) {
-            AtomicReference<ProbeActivity> activity = new AtomicReference<>();
-            scenario.onActivity(activity::set);
-            waitFor("Built-in extension ready", () ->
-                activity.get().extensionReady || activity.get().extensionError != null);
-            assertNull(activity.get().extensionError);
-
             ProbeActivity.Tab first = open(scenario, false, "/account");
             expectPage(first, "/account", "SIGNED_OUT");
 
@@ -60,14 +54,8 @@ public final class ProbeTest {
 
             scenario.onActivity(a -> {
                 a.select(first);
-                a.navigate(first, "/media");
+                a.navigate(first, "/account");
             });
-            expectPage(first, "/media", "MEDIA");
-            waitFor("Highest declared variant before playback", () -> first.maxHeight == 2160);
-            assertEquals(2160, first.maxHeight);
-            assertEquals(0, second.maxHeight);
-
-            scenario.onActivity(a -> a.navigate(first, "/account"));
             expectPage(first, "/account", "SIGNED_IN");
         }
         // Allow the browser's persistent cookie store to flush after closing sessions.
@@ -84,4 +72,22 @@ public final class ProbeTest {
             expectPage(privateTab, "/account", "SIGNED_OUT");
         }
     }
+
+    @Test public void testMediaMetadata() throws Exception {
+        try (FixtureServer fixture = new FixtureServer();
+             ActivityScenario<ProbeActivity> scenario = ActivityScenario.launch(ProbeActivity.class)) {
+            AtomicReference<ProbeActivity> activity = new AtomicReference<>();
+            scenario.onActivity(activity::set);
+            waitFor("Built-in extension ready", () ->
+                activity.get().extensionReady || activity.get().extensionError != null);
+            assertNull(activity.get().extensionError);
+            ProbeActivity.Tab second = open(scenario, false, "/account");
+            ProbeActivity.Tab first = open(scenario, false, "/media");
+            expectPage(first, "/media", "MEDIA");
+            waitFor("Highest declared variant before playback", () -> first.maxHeight == 2160);
+            assertEquals(2160, first.maxHeight);
+            assertEquals(0, second.maxHeight);
+        }
+    }
+
 }

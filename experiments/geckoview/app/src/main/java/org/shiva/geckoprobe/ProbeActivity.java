@@ -106,16 +106,23 @@ public final class ProbeActivity extends Activity {
             new WebExtension.MessageDelegate() {
                 @Override public GeckoResult<Object> onMessage(String name, Object message,
                         WebExtension.MessageSender sender) {
+                    android.util.Log.d("ShivaProbe", "Fixture metadata message received");
                     if (!CHANNEL.equals(name) || sender.session != tab.session ||
                         !EXT_ID.equals(sender.webExtension.id) ||
                         !sender.isTopLevel() ||
                         sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT ||
                         !(ORIGIN + "/media").equals(sender.url) ||
-                        !(message instanceof JSONObject)) return null;
+                        !(message instanceof JSONObject)) {
+                        android.util.Log.w("ShivaProbe", "Fixture metadata message rejected by sender checks");
+                        return null;
+                    }
                     Object height = ((JSONObject) message).opt("maxHeight");
                     if (height instanceof Number) {
                         double h = ((Number) height).doubleValue();
-                        if (h >= 144 && h <= 4320 && h == Math.floor(h)) tab.maxHeight = (int) h;
+                        if (h >= 144 && h <= 4320 && h == Math.floor(h)) {
+                            tab.maxHeight = (int) h;
+                            android.util.Log.d("ShivaProbe", "Accepted bounded metadata height: " + tab.maxHeight);
+                        }
                     }
                     return null;
                 }

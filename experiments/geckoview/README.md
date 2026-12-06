@@ -35,11 +35,14 @@ profile. The CI job starts an Android API 35 x86_64 emulator and:
 1. Clears the experiment's storage once before the first test.
 2. Verifies a synthetic first-party cookie login, redirect, reuse across regular
    tabs, isolation of a private tab, and regular session after tab switching.
-3. Verifies a built-in WebExtension reports the highest of two **declared**
-   media heights (2160p) before playback, without accessing credentials.
-4. Force-stops the target app without deleting its storage, starts the next
+3. Force-stops the target app without deleting its storage, starts the next
    instrumentation process, and checks regular login persisted while a new
    private tab remains signed out.
+4. Runs an independent metadata test, verifying a built-in WebExtension reports
+   the highest of two **declared** media heights (2160p) before playback, without
+   accessing credentials. The extension requires the documented GeckoView
+   native messaging permissions (including geckoViewAddons), but is restricted
+   to the local fixture. No general browsing privileges are granted.
 
 The extension test is a bridge/metadata proof, not a test of scraping player
 manifests, actual HLS playback, downloading, DRM, or site-specific authorization.

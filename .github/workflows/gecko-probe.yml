@@ -69,6 +69,7 @@ jobs:
             if [[ "$rc" != 0 ]]; then
               timeout --kill-after=3s 10s adb devices -l || true
               if [[ "$(timeout --kill-after=2s 5s adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]]; then
+                timeout --kill-after=3s 10s adb -s emulator-5554 logcat -d -s GeckoConsole GeckoWebExtension GeckoView ShivaProbe || true
                 timeout --kill-after=3s 10s adb -s emulator-5554 logcat -d -t 300 || true
               fi
               tail -100 "$RUNNER_TEMP/emulator.log" || true
@@ -101,6 +102,8 @@ jobs:
             timeout --kill-after=5s 240s adb -s emulator-5554 shell am instrument -w -r -e class "org.shiva.geckoprobe.ProbeTest#$method" org.shiva.geckoprobe.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/$method.log"
             grep -F 'OK (1 test)' "$RUNNER_TEMP/$method.log"
           }
-          run_probe testSessionIsolationAndMedia
+          run_probe testSessionIsolation
           timeout --kill-after=5s 30s adb -s emulator-5554 shell am force-stop org.shiva.geckoprobe
           run_probe testAfterProcessRestart
+          timeout --kill-after=5s 30s adb -s emulator-5554 shell am force-stop org.shiva.geckoprobe
+          run_probe testMediaMetadata
