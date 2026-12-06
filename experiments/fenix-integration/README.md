@@ -37,3 +37,35 @@ behavior and rotation, site preferences/ad blocking, upgrade/signature/version
 parity, legal and security review, real Google sign-in acceptance. No stable APK
 is published merely because synthetic tests pass. The original WebView stable
 line and its separately validated rotation fix are not replaced by this step.
+
+## Stage 1 Android result and stage 2 lock integration
+
+CI run `47712700809` compiled the signed non-debug emulator browser, exercised
+native first-party session persistence, synthetic external-provider redirect
+and popup return, 2160p attachment byte verification, and the explicit import
+UI (2 eligible background tab records, one bookmark, one sensitive URL omitted).
+The independent stock browser runtime `47712700810` also passed. No real Google
+account was used. No stable APK was published.
+
+Stage 2 reuses the original Android `AppLock` credential prompt and the
+`device_lock/app` flag. The application installs a per-Activity gate before
+Fenix initialization on API 29+, keeps its window secure, covers the UI before
+resume, uses a noncancelable secure credential gate, and hides underlying
+accessibility nodes. The browser's native private-mode screenshot restriction
+is retained; its regular-mode update cannot clear the SHIVA secure flag while
+legacy app lock is enabled. Authorization is never persisted, is revoked on
+pause, and is scoped to the current Activity and single outstanding prompt.
+A completed system credential prompt can return to the same Activity within
+five seconds. No credentials or biometrics are stored or read by the gate.
+The original protected metadata-import restriction is deliberately unchanged.
+
+Local regressions exercise cancellation, stale callbacks, destruction,
+foreground/background boundaries and exact pinned-source patch contexts. The
+separate signed emulator fixture seeds only the existing lock preference after
+all stage 1 regressions. The UI test exercises no-credential refusal, Back,
+Android PIN prompt cancellation, successful synthetic PIN entry, background
+relock and process restart. It runs only on a disposable emulator. This is a
+UI integration gate, not a complete security audit: native dialogs and other
+windows, notifications, widgets, secondary activities and external-entry
+surfaces still require explicit review before any protected-profile migration
+or stable release. Gallery/player lock parity is still outstanding.

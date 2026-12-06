@@ -73,7 +73,7 @@ SHIVA source modifications and reproducible build instructions:
 https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/tree/${GITHUB_SHA:-$(git -C "$repo" rev-parse HEAD)}/experiments/fenix-preview
 The preview is independently named and is not an official Mozilla product.
 Standard upstream browser service and license notices remain in the source/application.
-Only explicit regular-tab/bookmark metadata import and stable-update integration are included.
+Only explicit regular-tab/bookmark metadata import, stable-update integration, and the native UI lock gate are included.
 No production browsing data, cookie transfer, media selector, gallery, or download manager migration is included.
 The source for the native SHIVA integration is at experiments/fenix-integration in the same commit.
 NOTICE

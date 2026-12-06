@@ -83,4 +83,6 @@ SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-runtime/android-t
 if [[ -n "${SHIVA_FENIX_MIGRATION_TEST_APK:-}" ]]; then
   SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-integration/migration-ui-test.py
   fixture_instrument verify
+  fixture_instrument lock
+  SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-integration/app-lock-ui-test.py
 fi

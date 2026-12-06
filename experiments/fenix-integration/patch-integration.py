@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Integrate original SHIVA metadata and stable updater into pinned Fenix settings.
+"""Integrate SHIVA metadata, stable updater and legacy app-lock UI into pinned Fenix.
 
 Internal compilation only. Does not change package identity, OAuth, cookies,
-Web PKI, browser security, or enable production distribution.
+Web PKI, upstream web security, or enable production distribution.
 """
 from pathlib import Path
 import subprocess
@@ -12,10 +12,15 @@ REVISION = '33d569888c777e03a147c8318550602589eca55d'
 LOCAL = Path(__file__).resolve().parent
 SHIVA = LOCAL.parent.parent / 'app/src/main/java/org/shiva/video'
 ORIGINAL = ('BrowserSession.java', 'BrowserAuthentication.java', 'BrowserStorage.java',
-            'ReleasePolicy.java', 'Updater.java')
-INTEGRATION = ('LegacyBrowserImportPlan.java', 'LegacyBrowserImport.java', 'ShivaUpdaterBridge.java')
+            'ReleasePolicy.java', 'Updater.java', 'AppLock.java')
+INTEGRATION = ('LegacyBrowserImportPlan.java', 'LegacyBrowserImport.java', 'ShivaUpdaterBridge.java',
+               'LockSession.java', 'ShivaAppProtection.java')
 ANCHOR = '        setPreferencesFromResource(R.xml.preferences, rootKey)\n'
 INSERT = '        org.mozilla.fenix.shiva.ShivaMigrationPreferences.install(this)\n'
+APP_ANCHOR = '        super.onCreate()\n        initializeFenixProcess()\n'
+APP_INSERT = '        super.onCreate()\n        org.shiva.video.ShivaAppProtection.install(this)\n        initializeFenixProcess()\n'
+SECURE_ANCHOR = '        if (mode == BrowsingMode.Private && !components.settings.shouldSecureModeBeOverridden) {'
+SECURE_INSERT = '        if (org.shiva.video.ShivaAppProtection.enabled(this) ||\n            (mode == BrowsingMode.Private && !components.settings.shouldSecureModeBeOverridden)) {'
 
 
 def patch(root):
@@ -24,6 +29,11 @@ def patch(root):
     original = settings.read_text()
     if original.count(ANCHOR) != 1 or INSERT in original:
         raise ValueError('Unexpected SettingsFragment context; inspect before porting')
+    application = app / 'org/mozilla/fenix/FenixApplication.kt'
+    home = app / 'org/mozilla/fenix/HomeActivity.kt'
+    application_source, home_source = application.read_text(), home.read_text()
+    if application_source.count(APP_ANCHOR) != 1 or home_source.count(SECURE_ANCHOR) != 1:
+        raise ValueError('Unexpected native application-lock context')
     copies = [(SHIVA / name, app / 'org/shiva/video' / name) for name in ORIGINAL]
     copies += [(LOCAL / name, app / 'org/shiva/video' / name) for name in INTEGRATION]
     copies += [(LOCAL / 'ShivaMigrationPreferences.kt', app / 'org/mozilla/fenix/shiva/ShivaMigrationPreferences.kt')]
@@ -35,6 +45,8 @@ def patch(root):
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(content)
     settings.write_text(original.replace(ANCHOR, ANCHOR+INSERT, 1))
+    application.write_text(application_source.replace(APP_ANCHOR, APP_INSERT, 1))
+    home.write_text(home_source.replace(SECURE_ANCHOR, SECURE_INSERT, 1))
 
 
 if __name__ == '__main__':
@@ -42,4 +54,4 @@ if __name__ == '__main__':
     if subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip() != REVISION:
         raise ValueError('Unexpected upstream source revision')
     patch(root)
-    print('SHIVA native settings integration applied (metadata only, internal build).')
+    print('SHIVA native settings integration applied (metadata and app-lock gate, internal build).')

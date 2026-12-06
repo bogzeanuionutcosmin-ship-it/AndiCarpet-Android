@@ -37,7 +37,9 @@ bypassed. It makes no claim to be an official Mozilla product.
 3. The next integration gate seeds only synthetic tab/bookmark metadata via an
    emulator-only instrumentation APK signed with the same temporary key. It
    exercises the native Fenix Settings import UI and verifies that the original
-   metadata remains intact. No instrumentation is bundled in the browser APK.
+   metadata remains intact. This gate passed in `47712700809`. Stage 2 adds
+   the synthetic Android device-credential lock regression (see integration
+   README). No instrumentation is bundled in the browser APK.
 
 The new source adapter imports eligible normal-tab and bookmark metadata only
 after explicit confirmation; it does not migrate authenticated sessions, the
