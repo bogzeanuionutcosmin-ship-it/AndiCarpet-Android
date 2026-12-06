@@ -16,14 +16,18 @@ import android.widget.*;
 import org.json.*;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.regex.*;
+import java.io.ByteArrayInputStream;
 
 public class MainActivity extends Activity {
     private static final int BG=0xff0d1421, PANEL=0xff1a2636, BLUE=0xff2563eb, LIGHT=0xffe6eefb, MUTED=0xffa5b6cb;
-    private static final Pattern URL=Pattern.compile("https://[^\\s<>]+");
     private WebView web;
     private EditText address;
-    private Button download, update;
+    private Button download, update, browserTab, downloadsTab;
+    private LinearLayout browserPanel;
+    private DownloadsPanel downloadsPanel;
+    private SharedPreferences settings;
+    private volatile boolean adBlockEnabled;
+    private boolean showingDownloads;
     private Spinner quality;
     private TextView status;
     private ProgressBar progress;
@@ -54,6 +58,8 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        settings=getSharedPreferences("browser_settings",MODE_PRIVATE);
+        adBlockEnabled=settings.getBoolean("adblock",true);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         LinearLayout root=new LinearLayout(this);
@@ -71,24 +77,42 @@ public class MainActivity extends Activity {
         LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(Gravity.CENTER_VERTICAL);top.addView(titleRow);
         TextView title=label("SHIVA",23,Color.WHITE);title.setTypeface(null,Typeface.BOLD);
         titleRow.addView(title,new LinearLayout.LayoutParams(0,dp(46),1));
+        Switch adBlock=new Switch(this);
+        adBlock.setText("AdBlock");adBlock.setTextColor(LIGHT);adBlock.setTextSize(12);adBlock.setChecked(adBlockEnabled);
+        adBlock.setContentDescription("Activare sau dezactivare AdBlock");
+        LinearLayout.LayoutParams ab=new LinearLayout.LayoutParams(-2,dp(44));ab.rightMargin=dp(8);titleRow.addView(adBlock,ab);
+        adBlock.setOnCheckedChangeListener((control,enabled)->{
+            adBlockEnabled=enabled;settings.edit().putBoolean("adblock",enabled).apply();
+            toast(enabled?"AdBlock activat":"AdBlock dezactivat");
+            if(web!=null&&isHttps(web.getUrl()))web.reload();
+        });
         update=button("Update",PANEL);titleRow.addView(update,new LinearLayout.LayoutParams(-2,dp(44)));
         TextView subtitle=label("VIDEO DOWNLOADER",10,MUTED);top.addView(subtitle);
 
+        LinearLayout tabs=new LinearLayout(this);tabs.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,dp(44));tp.topMargin=dp(8);top.addView(tabs,tp);
+        browserTab=button("Browser",BLUE);downloadsTab=button("Descărcări",PANEL);
+        LinearLayout.LayoutParams firstTab=new LinearLayout.LayoutParams(0,-1,1);firstTab.rightMargin=dp(6);
+        tabs.addView(browserTab,firstTab);tabs.addView(downloadsTab,new LinearLayout.LayoutParams(0,-1,1));
+        browserTab.setOnClickListener(v->showDownloads(false));downloadsTab.setOnClickListener(v->showDownloads(true));
+
+        browserPanel=vertical();root.addView(browserPanel,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout nav=new LinearLayout(this);nav.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(nav,new LinearLayout.LayoutParams(-1,dp(54)));
+        LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,dp(54));np.setMargins(dp(12),0,dp(12),0);
+        browserPanel.addView(nav,np);
         Button back=button("‹",PANEL);back.setContentDescription("Înapoi");nav.addView(back,new LinearLayout.LayoutParams(dp(42),dp(46)));
         address=new EditText(this);address.setSingleLine(true);address.setTextSize(13);address.setTextColor(LIGHT);address.setHintTextColor(MUTED);
-        address.setHint("Lipește un link HTTPS…");address.setPadding(dp(12),0,dp(12),0);address.setBackground(round(PANEL,12));
+        address.setHint("exemplu.ro sau un link video");address.setPadding(dp(12),0,dp(12),0);address.setBackground(round(PANEL,12));
         address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);address.setImeOptions(EditorInfo.IME_ACTION_GO);
         LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(0,dp(46),1);ap.setMargins(dp(6),0,dp(6),0);nav.addView(address,ap);
         Button go=button("GO",BLUE);nav.addView(go,new LinearLayout.LayoutParams(dp(56),dp(46)));
         go.setOnClickListener(v->open(address.getText().toString()));back.setOnClickListener(v->{if(web.canGoBack())web.goBack();});
         address.setOnEditorActionListener((v,action,event)->{if(action==EditorInfo.IME_ACTION_GO){open(address.getText().toString());return true;}return false;});
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
-        progress.setProgressTintList(ColorStateList.valueOf(0xff60a5fa));root.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
-        web=new WebView(this);web.setBackgroundColor(BG);root.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+        progress.setProgressTintList(ColorStateList.valueOf(0xff60a5fa));browserPanel.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
+        web=new WebView(this);web.setBackgroundColor(BG);browserPanel.addView(web,new LinearLayout.LayoutParams(-1,0,1));
 
-        LinearLayout bottom=vertical();bottom.setBackgroundColor(PANEL);bottom.setPadding(dp(12),dp(10),dp(12),dp(10));root.addView(bottom);
+        LinearLayout bottom=vertical();bottom.setBackgroundColor(PANEL);bottom.setPadding(dp(12),dp(10),dp(12),dp(10));browserPanel.addView(bottom);
         status=label("Pornește un videoclip pentru detectare",12,MUTED);bottom.addView(status);
         LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);bottom.addView(actions);
         LinearLayout select=vertical();select.setPadding(0,dp(6),dp(8),0);actions.addView(select,new LinearLayout.LayoutParams(0,-2,1));
@@ -107,12 +131,26 @@ public class MainActivity extends Activity {
             }
         });
         download.setOnClickListener(v->{int pos=quality.getSelectedItemPosition();if(pos>=0&&pos<shown.size())download(shown.get(pos));});
+        downloadsPanel=new DownloadsPanel(this);root.addView(downloadsPanel,new LinearLayout.LayoutParams(-1,0,1));
+        downloadsPanel.setVisibility(View.GONE);
         refreshSources();
         configureBrowser();
         updater=new Updater(this,update);
         String shared=getIntent().getStringExtra(Intent.EXTRA_TEXT);
         if(shared!=null)open(shared);
         updater.check(false);
+    }
+
+    private void showDownloads(boolean show){
+        showingDownloads=show;
+        browserPanel.setVisibility(show?View.GONE:View.VISIBLE);
+        downloadsPanel.setVisibility(show?View.VISIBLE:View.GONE);
+        browserTab.setBackground(round(show?PANEL:BLUE,12));downloadsTab.setBackground(round(show?BLUE:PANEL,12));
+        browserTab.setSelected(!show);downloadsTab.setSelected(show);
+        if(show){
+            ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
+            address.clearFocus();if(active)downloadsPanel.start();
+        }else downloadsPanel.stop();
     }
 
     private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -147,7 +185,10 @@ public class MainActivity extends Activity {
                 if(isHttps(url)){address.setText(url);detect(url,null,0,0,generation);}
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest req){
-                if("GET".equals(req.getMethod()))detect(req.getUrl().toString(),null,0,0,generation);
+                Uri requestUrl=req.getUrl();
+                if(AdBlockRules.blocks(requestUrl.getHost(),adBlockEnabled,req.isForMainFrame()))
+                    return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));
+                if("GET".equals(req.getMethod()))detect(requestUrl.toString(),null,0,0,generation);
                 return null;
             }
         });
@@ -155,9 +196,9 @@ public class MainActivity extends Activity {
     }
 
     private void open(String text){
-        Matcher matcher=URL.matcher(text.trim());
-        if(!matcher.find()){toast("Introdu un link HTTPS valid.");return;}
-        String url=matcher.group();if(!isHttps(url)){toast("Link invalid.");return;}
+        String url=UrlInput.normalize(text);
+        if(url==null||!isHttps(url)){toast("Introdu un domeniu sau link valid.");return;}
+        if(showingDownloads)showDownloads(false);
         fallbackPage=null;address.setText(url);
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
         address.clearFocus();web.loadUrl(url);
@@ -204,6 +245,7 @@ public class MainActivity extends Activity {
     private final Runnable scan=new Runnable(){
         @Override public void run(){
             if(!active)return;
+            if(showingDownloads){handler.postDelayed(this,2500);return;}
             long gen=generation;
             web.evaluateJavascript("(function(){return Array.from(document.querySelectorAll('video')).map(v=>({url:v.currentSrc||v.src,w:v.videoWidth,h:v.videoHeight}));})()",result->{
                 if(gen!=generation||result==null)return;
@@ -247,9 +289,10 @@ public class MainActivity extends Activity {
             handler.postDelayed(()->{if(!isDestroyed()){download.setText("↓ DOWNLOAD");}},2800);
         }catch(Exception e){toast("Descărcarea nu a putut fi pornită.");}
     }
-    @Override protected void onResume(){super.onResume();active=true;handler.removeCallbacks(scan);scan.run();if(updater!=null)updater.resume();}
-    @Override protected void onPause(){active=false;handler.removeCallbacks(scan);if(updater!=null)updater.pause();super.onPause();}
-    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);probes.shutdownNow();web.destroy();super.onDestroy();}
-    @Override public void onBackPressed(){if(web.canGoBack())web.goBack();else super.onBackPressed();}
+    @Override protected void onResume(){super.onResume();active=true;handler.removeCallbacks(scan);scan.run();if(updater!=null)updater.resume();if(showingDownloads&&downloadsPanel!=null)downloadsPanel.start();}
+    @Override protected void onPause(){active=false;handler.removeCallbacks(scan);if(updater!=null)updater.pause();if(downloadsPanel!=null)downloadsPanel.stop();super.onPause();}
+    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);probes.shutdownNow();if(downloadsPanel!=null)downloadsPanel.close();web.destroy();super.onDestroy();}
+    @Override public void onBackPressed(){if(showingDownloads)showDownloads(false);else if(web.canGoBack())web.goBack();else super.onBackPressed();}
     private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
 }
+
