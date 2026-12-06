@@ -23,6 +23,8 @@ jobs:
           gradle-version: '8.9'
       - name: Fetch and verify pinned video engine
         run: bash tools/fetch-youtube-engine.sh
+      - name: Validate media observation script
+        run: node --check app/src/main/assets/media_observation.js
       - name: Test and compile
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
       - name: Build privately signed APK

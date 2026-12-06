@@ -1,0 +1,42 @@
+package org.shiva.video;
+
+import java.net.URI;
+import java.util.*;
+
+/** Evidence from visible media elements; network observation alone never proves content identity. */
+final class MediaSelection {
+    static final class Observation {
+        final String url;
+        final double area,duration,time;
+        final int width,height,ready;
+        final boolean playing,ad;
+        Observation(String u,double area,double duration,double time,int w,int h,int ready,boolean playing,boolean ad){
+            url=u;this.area=area;this.duration=duration;this.time=time;width=w;height=h;this.ready=ready;this.playing=playing;this.ad=ad;
+        }
+        boolean usable(){return url!=null&&!url.isEmpty()&&!ad&&!advertising(url)&&area>=2400&&ready>=1&&width>0&&height>0;}
+        double score(){return area*(playing?1.5:1.0)*(duration>=30?1.15:1.0)*(time>0?1.08:1.0);}
+    }
+    static boolean advertising(String url){
+        try{return AdBlockRules.blocks(URI.create(url).getHost(),true,false);}catch(Exception e){return false;}
+    }
+    static Observation primary(List<Observation> observations){
+        Observation best=null;
+        for(Observation o:observations)if(o.usable()&&(best==null||o.score()>best.score()))best=o;
+        return best;
+    }
+    static boolean matches(String player,String source,String parent){
+        if(player==null||player.isEmpty()||player.startsWith("blob:"))return false;
+        // Exact full path AND query; distinct signed resources or ads must not be conflated.
+        return player.equals(source)||player.equals(parent);
+    }
+    static boolean excluded(String source,String parent,Set<String> ads){
+        return advertising(source)||advertising(parent)||ads.contains(source)||(parent!=null&&ads.contains(parent));
+    }
+    static String origin(String url){
+        try{
+            URI u=URI.create(url);String h=u.getHost();
+            if(h==null||u.getUserInfo()!=null||!"https".equalsIgnoreCase(u.getScheme()))return null;
+            return new URI("https",null,h,u.getPort(),"/",null,null).toASCIIString();
+        }catch(Exception e){return null;}
+    }
+}

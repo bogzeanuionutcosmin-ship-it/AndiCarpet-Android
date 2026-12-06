@@ -35,11 +35,11 @@ final class YouTubeFormats {
         Failure(String message){super(message);}
     }
     static final class Track {
-        final String id,ext,vcodec,acodec;
+        final String id,ext,vcodec,acodec,previewUrl;
         final int width,height,fps;
         final double rate;
         Track(JSONObject f){
-            id=f.optString("format_id","");ext=f.optString("ext","");
+            id=f.optString("format_id","");ext=f.optString("ext","");previewUrl=f.optString("url","");
             vcodec=f.optString("vcodec","none");acodec=f.optString("acodec","none");
             width=f.optInt("width",0);height=f.optInt("height",0);fps=f.optInt("fps",0);
             rate=f.optDouble("tbr",f.optDouble("abr",0));
