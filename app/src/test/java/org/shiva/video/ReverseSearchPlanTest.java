@@ -60,17 +60,64 @@ public class ReverseSearchPlanTest {
             fail("Expected provider failure");
         }catch(ReverseSearchApi.Failure e){assertEquals(ReverseSearchApi.Reason.PROVIDER,e.reason);}
     }
+    private JSONObject freeAccount(long plan,long total,long hourlyLimit,long hourlyUsed)throws Exception{
+        return new JSONObject().put("account_status","Active").put("plan_id","free").put("plan_name","Free Plan")
+            .put("plan_monthly_price",0).put("plan_searches_left",plan).put("total_searches_left",total)
+            .put("account_rate_limit_per_hour",hourlyLimit).put("this_hour_searches",hourlyUsed);
+    }
     @Test public void accountShowsOnlyQuota()throws Exception{
-        JSONObject j=new JSONObject().put("account_status","Active").put("total_searches_left",4)
-            .put("api_key","secret-key").put("email","private@example.org");
+        JSONObject j=freeAccount(4,4,50,5)
+            .put("api_key","secret-key").put("account_email","private@example.org");
         ReverseSearchApi.Account account=ReverseSearchApi.parseAccount(j);
         assertEquals(4,account.remaining);
+        assertEquals(45,account.hourly);
         assertFalse(account.label().contains("secret-key"));
         assertFalse(account.label().contains("private@example.org"));
     }
-    @Test public void exhaustedAccountReportsZero()throws Exception{
-        assertEquals(0,ReverseSearchApi.parseAccount(new JSONObject().put("account_status","Active")
-            .put("total_searches_left",0)).remaining);
+    @Test public void exhaustedAccountIgnoresExtraCredits()throws Exception{
+        ReverseSearchApi.Account account=ReverseSearchApi.parseAccount(freeAccount(0,100,50,2).put("extra_credits",100));
+        assertEquals(0,account.remaining);
+        assertTrue(account.blocked.contains("lunară"));
+    }
+    @Test public void hourlyLimitBlocksEvenWithMonthlyQuota()throws Exception{
+        ReverseSearchApi.Account account=ReverseSearchApi.parseAccount(freeAccount(244,244,50,50));
+        assertEquals(0,account.remaining);
+        assertTrue(account.blocked.contains("orară"));
+    }
+    @Test public void sharedBudgetReservesBeforeEveryAttempt()throws Exception{
+        ReverseSearchApi.Budget budget=new ReverseSearchApi.Budget(ReverseSearchApi.parseAccount(freeAccount(244,244,50,48)));
+        assertEquals(2,budget.remaining());
+        assertTrue(budget.reserve()); // even a failed request consumes a local reservation
+        budget.tighten(ReverseSearchApi.parseAccount(freeAccount(244,244,50,48)));
+        assertTrue(budget.reserve());
+        assertFalse(budget.reserve());assertFalse(budget.available());
+    }
+    @Test public void newAccountCheckCanStopBatchEarlier()throws Exception{
+        ReverseSearchApi.Budget budget=new ReverseSearchApi.Budget(ReverseSearchApi.parseAccount(freeAccount(4,4,50,45)));
+        assertTrue(budget.reserve());
+        budget.tighten(ReverseSearchApi.parseAccount(freeAccount(1,1,50,46)));
+        assertTrue(budget.reserve());assertFalse(budget.reserve());
+    }
+    @Test public void unknownQuotaFailsClosed()throws Exception{
+        JSONObject j=freeAccount(244,244,50,5);j.remove("this_hour_searches");
+        ReverseSearchApi.Account account=ReverseSearchApi.parseAccount(j);
+        assertEquals(0,account.remaining);
+        assertFalse(account.blocked.isEmpty());
+    }
+    @Test public void paidPlanNotAutomaticallyUsed()throws Exception{
+        JSONObject j=freeAccount(1000,1000,200,5).put("plan_id","starter").put("plan_monthly_price",25);
+        assertEquals(0,ReverseSearchApi.parseAccount(j).remaining);
+    }
+    @Test public void zeroTotalAlsoBlocks()throws Exception{
+        assertEquals(0,ReverseSearchApi.parseAccount(freeAccount(30,0,50,2)).remaining);
+    }
+    @Test public void pauseExpiresAndHandlesClockChanges(){
+        long hour=SearchQuotaPause.HOUR_MS;
+        assertEquals(hour,SearchQuotaPause.remainingMillis(1000,1000+hour));
+        assertEquals(1,SearchQuotaPause.remainingMillis(999,1000));
+        assertEquals(0,SearchQuotaPause.remainingMillis(1000,1000));
+        assertEquals(0,SearchQuotaPause.remainingMillis(1000,999));
+        assertEquals(hour,SearchQuotaPause.remainingMillis(0,hour+10000));
     }
     @Test public void errorsClassifiedWithoutLeakingProviderBody(){
         ReverseSearchApi.Failure auth=ReverseSearchApi.failure(ReverseSearchApi.Stage.ACCOUNT,401,"Invalid API key: confidential-token");

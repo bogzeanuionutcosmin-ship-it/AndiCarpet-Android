@@ -24,9 +24,27 @@ final class ReverseSearchApi {
         boolean stopSearches(){return reason==Reason.KEY||reason==Reason.QUOTA||reason==Reason.ACCESS;}
     }
     static final class Account {
-        final long remaining;
-        Account(long remaining){this.remaining=remaining;}
-        String label(){return "Cheie verificată • "+(remaining<0?"cotă necomunicată":remaining+" căutări disponibile la verificare");}
+        final long remaining,monthly,hourly;
+        final String blocked;
+        Account(long monthly,long hourly,String blocked){
+            this.monthly=monthly;this.hourly=hourly;this.blocked=blocked;
+            remaining=blocked.isEmpty()?Math.min(monthly,hourly):0;
+        }
+        String label(){
+            if(!blocked.isEmpty())return "SerpApi oprit • "+blocked;
+            return "Plan gratuit verificat • "+monthly+" rămase lunar • "+hourly+" rămase orar";
+        }
+    }
+    /** One conservative budget shared by the two engines in a single batch.
+        A dispatched search reserves a slot even if it times out. A fresh quota
+        check can only reduce the remaining allowance, not increase it. */
+    static final class Budget {
+        private long remaining;
+        Budget(Account account){remaining=account.remaining;}
+        void tighten(Account account){remaining=Math.min(remaining,account.remaining);}
+        boolean available(){return remaining>0;}
+        boolean reserve(){if(!available())return false;remaining--;return true;}
+        long remaining(){return remaining;}
     }
     private final String key;
     ReverseSearchApi(String key){this.key=key;}
@@ -47,7 +65,20 @@ final class ReverseSearchApi {
         String status=j.optString("account_status","");
         if(status.isEmpty())throw new Failure("Verificare cont: format de răspuns neașteptat.");
         if(!"active".equalsIgnoreCase(status))throw new Failure(Reason.ACCESS,"Verificare cont: contul SerpApi nu este activ.");
-        return new Account(j.optLong("total_searches_left",-1));
+        // Do not draw on purchased/extra credits. Unknown billing/quota data fails closed.
+        double price=j.optDouble("plan_monthly_price",Double.NaN);
+        String planId=j.optString("plan_id",""),planName=j.optString("plan_name","");
+        boolean namedFree="free".equalsIgnoreCase(planId)||"free".equalsIgnoreCase(planName)||"free plan".equalsIgnoreCase(planName);
+        if(!(price==0.0||(Double.isNaN(price)&&namedFree)))
+            return new Account(0,0,"Planul gratuit nu este confirmat. Nu se efectuează căutări.");
+        long plan=j.optLong("plan_searches_left",-1),total=j.optLong("total_searches_left",-1);
+        long limit=j.optLong("account_rate_limit_per_hour",-1),used=j.optLong("this_hour_searches",-1);
+        if(plan<0||total<0||limit<=0||used<0)
+            return new Account(0,0,"Cota gratuită nu poate fi verificată. Nicio cerere de căutare.");
+        long monthly=Math.min(plan,total),hourly=Math.max(0,limit-used);
+        String blocked=monthly==0?"Cota lunară gratuită epuizată. Creditele suplimentare nu sunt folosite."
+            :hourly==0?"Limita orară atinsă. Reîncearcă după reînnoirea cotei.":"";
+        return new Account(monthly,hourly,blocked);
     }
     String upload(byte[] jpg)throws Exception{
         if(jpg.length==0||jpg.length>490000)throw new Failure(Reason.IMAGE,"Încărcare imagine: fișierul depășește limita API sau este gol.");
