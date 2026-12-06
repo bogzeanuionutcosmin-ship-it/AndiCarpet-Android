@@ -21,7 +21,7 @@ jobs:
           gradle-version: '9.4.1'
       - uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools platforms;android-37 build-tools;36.0.0 emulator system-images;android-35;google_apis;x86_64"
+          packages: "platform-tools platforms;android-37.0 build-tools;37.0.0 emulator system-images;android-35;google_apis;x86_64"
       - name: Validate fixture extension
         run: |
           node --check experiments/geckoview/app/src/main/assets/probe/observe.js
