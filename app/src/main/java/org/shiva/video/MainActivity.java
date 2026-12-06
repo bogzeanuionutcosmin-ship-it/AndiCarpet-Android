@@ -58,7 +58,9 @@ public class MainActivity extends Activity {
         final NavigationGuard navigation;
         int blockedPopups,blockedRedirects;
         boolean linkPrompt;
-        WebView view;
+        PageReload reload;
+        String reloadResult;
+        volatile WebView view;
         ImageHold hold;
         String agent,selectedUrl,fallbackPage;
         boolean followBest=true,popup;
@@ -267,7 +269,7 @@ public class MainActivity extends Activity {
                     adBlockEnabled=!adBlockEnabled;settings.edit().putBoolean("adblock",adBlockEnabled).apply();
                     toast(adBlockEnabled?"AdBlock activat":"AdBlock dezactivat");
                     for(PageRuntime p:runtimes.values())p.navigation.sync(p.state.url);
-                    if(web!=null&&isHttps(web.getUrl()))reloadPage();return true;
+                    if(current!=null&&BrowserSession.safeUrl(current.state.url))reloadPage();return true;
                 case 2:diagnosePage();return true;
                 case 3:if(updater!=null)updater.click();return true;
                 case 4:toggleBookmark();return true;
@@ -353,7 +355,7 @@ public class MainActivity extends Activity {
     }
     private void destroyPage(PageRuntime runtime){
         if(runtime==null||runtime.closed)return;
-        if(runtime==current)closePreview();runtime.closed=true;runtime.generation++;cancelYouTubeProbe(runtime);if(runtime.hold!=null)runtime.hold.close();
+        if(runtime==current)closePreview();runtime.reload=null;runtime.closed=true;runtime.generation++;cancelYouTubeProbe(runtime);if(runtime.hold!=null)runtime.hold.close();
         pageHost.removeView(runtime.view);runtime.view.destroy();
     }
     private void closePage(BrowserSession.Page page){
@@ -386,19 +388,76 @@ public class MainActivity extends Activity {
     }
     private void reloadPage(){
         PageRuntime p=current;if(p==null||p.closed||web==null)return;
-        closePreview();resetPage(p);p.navigation.begin(p.state.url,false);web.reload();
-        toast("Pagina se reîncarcă; sursele vechi au fost eliminate.");
+        String target=PageReload.target(p.navigation.approved(),p.state.url,p.view.getUrl(),adBlockEnabled);
+        if(target==null){toast("Deschide mai întâi o pagină.");return;}
+        cancelReload(p);
+        p.view.stopLoading();
+        PageReload request=new PageReload(target);
+        p.reload=request;
+        p.reloadResult="Reîncărcare solicitată";
+        p.fallbackPage=null;
+        p.navigation.begin(target,false);
+        resetPage(p);p.progress=0;renderProgress(p);
+        startReload(p,request);
+        handler.postDelayed(()->{
+            if(p.closed||p.reload!=request||!request.retryIfIdle())return;
+            p.reloadResult="WebView nu a început încărcarea; se reinițializează tabul.";
+            // Recreate only the stalled tab. Cookies, bookmarks and trusted history stay intact.
+            replaceBrowserView(p);
+            p.navigation.begin(request.target,false);
+            resetPage(p);p.progress=0;renderProgress(p);
+            startReload(p,request);
+        },4500);
+        handler.postDelayed(()->{
+            if(!p.closed&&p.reload==request){
+                String reason=request.started()?"Pagina nu a afișat conținut nou în 25 secunde.":"WebView nu a pornit încărcarea, nici după reîncercare.";
+                finishReload(p,reason,true);
+            }
+        },25000);
+    }
+    private void startReload(PageRuntime p,PageReload request){
+        p.view.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
+        if(p==current){if(active&&!showingDownloads&&!showingSearch)p.view.onResume();address.setText(request.target);refreshSources();}
+        p.view.loadUrl(request.target);
+    }
+    private void replaceBrowserView(PageRuntime p){
+        WebView previous=p.view;
+        if(p.hold!=null){p.hold.close();p.hold=null;}
+        p.view=new WebView(this);p.view.setBackgroundColor(BG);
+        pageHost.removeView(previous);
+        previous.stopLoading();previous.destroy();
+        pageHost.addView(p.view,new FrameLayout.LayoutParams(-1,-1));
+        configureBrowser(p);
+        if(p==current){
+            web=p.view;web.setVisibility(View.VISIBLE);
+            if(active&&!showingDownloads&&!showingSearch)web.onResume();else web.onPause();
+        }else{p.view.setVisibility(View.GONE);p.view.onPause();}
+    }
+    private void cancelReload(PageRuntime p){
+        if(p.reload!=null){p.reload=null;p.view.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);}
+        p.reloadResult=null;
+    }
+    private void finishReload(PageRuntime p,String result,boolean error){
+        PageReload request=p.reload;if(request==null)return;
+        p.reload=null;p.reloadResult=result;
+        p.view.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
+        if(error){
+            p.progress=100;renderProgress(p);
+            journal.event("Reîncărcare pagină",request.target,result,
+                "Verifică conexiunea, adresa și Error log. Poți încerca din nou cu ↻.");
+        }
+        if(p==current){refreshSources();if(active&&!showingDownloads&&!showingSearch)toast(result);}
     }
     private boolean backPage(){
         PageRuntime p=current;if(p==null||p.closed)return false;
-        if(!adBlockEnabled){if(web.canGoBack()){web.goBack();return true;}return false;}
+        if(!adBlockEnabled){if(web.canGoBack()){cancelReload(p);web.goBack();return true;}return false;}
         String target=p.navigation.back();
         if(target==null){toast("Nu există o pagină anterioară în acest tab.");return true;}
         loadApproved(p,target);return true;
     }
     private void loadApproved(PageRuntime p,String url){
         if(p.closed)return;
-        p.view.stopLoading();p.fallbackPage=null;
+        cancelReload(p);p.view.stopLoading();p.fallbackPage=null;
         if(browserSession.navigate(p.state,url,true)){resetPage(p);renderTabs(false);saveSession(false);}
         if(p==current)address.setText(url);
         p.view.loadUrl(url);
@@ -406,7 +465,7 @@ public class MainActivity extends Activity {
     private void recoverNavigation(PageRuntime p,WebView w,String url){
         p.blockedRedirects++;w.stopLoading();
         String target=p.navigation.recover();
-        if(target!=null)handler.post(()->{if(!p.closed&&adBlockEnabled&&Objects.equals(target,p.navigation.approved()))w.loadUrl(target);});
+        if(target!=null)handler.post(()->{if(!p.closed&&w==p.view&&adBlockEnabled&&Objects.equals(target,p.navigation.approved()))w.loadUrl(target);});
     }
     private void confirmExternalLink(PageRuntime p,String url){
         if(p.linkPrompt||p!=current||!active||showingDownloads||showingSearch)return;
@@ -441,11 +500,12 @@ public class MainActivity extends Activity {
         page.agent=s.getUserAgentString();
         CookieManager cookies=CookieManager.getInstance();cookies.setAcceptCookie(true);cookies.setAcceptThirdPartyCookies(view,false);
         view.setWebChromeClient(new WebChromeClient(){
-            @Override public void onProgressChanged(WebView w,int n){if(page.closed)return;page.progress=n;renderProgress(page);}
+            @Override public void onProgressChanged(WebView w,int n){if(page.closed||w!=page.view)return;page.progress=n;renderProgress(page);}
             @Override public void onReceivedTitle(WebView w,String title){
-                if(!page.closed&&BrowserSession.safeUrl(page.state.url)&&browserSession.rename(page.state,title)){renderTabs(page==current);saveSession(false);}
+                if(!page.closed&&w==page.view&&BrowserSession.safeUrl(page.state.url)&&browserSession.rename(page.state,title)){renderTabs(page==current);saveSession(false);}
             }
             @Override public boolean onCreateWindow(WebView w,boolean dialog,boolean gesture,Message msg){
+                if(page.closed||w!=page.view)return false;
                 if(adBlockEnabled){page.blockedPopups++;return false;}
                 if(!gesture||page!=current||page.closed||showingDownloads||showingSearch||!(msg.obj instanceof WebView.WebViewTransport))return false;
                 BrowserSession.Page p=browserSession.add("");
@@ -453,18 +513,25 @@ public class MainActivity extends Activity {
                 activatePage(p,false);current.popup=true;
                 ((WebView.WebViewTransport)msg.obj).setWebView(web);msg.sendToTarget();return true;
             }
-            @Override public void onCloseWindow(WebView window){if(!page.closed&&page.popup)closePage(page.state);}
+            @Override public void onCloseWindow(WebView window){if(!page.closed&&window==page.view&&page.popup)closePage(page.state);}
         });
         view.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest req){
+                if(page.closed||w!=page.view)return true;
                 Uri uri=req.getUrl();String targetUrl=uri.toString();
                 if(BrowserSession.safeUrl(targetUrl)){
-                    if(!adBlockEnabled||!req.isForMainFrame())return false;
+                    if(!req.isForMainFrame())return false;
+                    if(!adBlockEnabled){
+                        if(req.hasGesture()&&!req.isRedirect()&&page.reload!=null&&!NavigationGuard.sameDocument(page.reload.target,targetUrl))cancelReload(page);
+                        return false;
+                    }
                     WebView.HitTestResult hit=w.getHitTestResult();
                     boolean actualLink=hit!=null&&(hit.getType()==WebView.HitTestResult.SRC_ANCHOR_TYPE||hit.getType()==WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)&&targetUrl.equals(hit.getExtra());
                     NavigationGuard.Decision decision=page.navigation.decide(targetUrl,req.hasGesture(),req.isRedirect(),actualLink);
                     if(decision==NavigationGuard.Decision.ALLOW){
-                        if(req.hasGesture()&&!req.isRedirect()&&!NavigationGuard.sameDocument(page.navigation.approved(),targetUrl))page.navigation.begin(targetUrl,true);
+                        if(req.hasGesture()&&!req.isRedirect()&&!NavigationGuard.sameDocument(page.navigation.approved(),targetUrl)){
+                            cancelReload(page);page.navigation.begin(targetUrl,true);
+                        }
                         return false;
                     }
                     page.blockedRedirects++;
@@ -483,12 +550,14 @@ public class MainActivity extends Activity {
                 return true;
             }
             @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap icon){
-                if(page.closed)return;
+                if(page.closed||w!=page.view)return;
                 if(adBlockEnabled&&!page.navigation.acceptStarted(url)){
                     if(BrowserSession.safeUrl(url))recoverNavigation(page,w,url);
                     return;
                 }
                 if(!adBlockEnabled)page.navigation.history(url);
+                if(page.reload!=null&&BrowserSession.safeUrl(url)){page.reload.markStarted();page.reloadResult="Reîncărcare în curs";}
+                else if(page.reload==null)page.reloadResult=null;
                 resetPage(page);page.progress=0;renderProgress(page);
                 if(BrowserSession.safeUrl(url)){
                     if(browserSession.navigate(page.state,url,true)){renderTabs(false);saveSession(false);}
@@ -497,7 +566,7 @@ public class MainActivity extends Activity {
                 }
             }
             @Override public void doUpdateVisitedHistory(WebView w,String url,boolean reload){
-                if(page.closed||!BrowserSession.safeUrl(url))return;
+                if(page.closed||w!=page.view||!BrowserSession.safeUrl(url))return;
                 if(adBlockEnabled&&!page.navigation.acceptHistory(url)){recoverNavigation(page,w,url);return;}
                 page.navigation.history(url);
                 if(browserSession.navigate(page.state,url,true)){
@@ -505,18 +574,37 @@ public class MainActivity extends Activity {
                     long gen=page.generation;observeStream(page,url,null,gen);detect(page,url,null,0,0,gen);
                 }
             }
-            @Override public void onPageFinished(WebView w,String url){if(!page.closed&&(!adBlockEnabled||Objects.equals(page.navigation.approved(),url))){page.navigation.finished(url);cosmetic(page);CookieManager.getInstance().flush();saveSession(false);}}
+            @Override public void onPageCommitVisible(WebView w,String url){
+                if(page.closed||w!=page.view)return;
+                if(page.reload!=null&&page.reload.mayCommit()&&BrowserSession.safeUrl(url)
+                        &&(!adBlockEnabled||NavigationGuard.sameDocument(page.navigation.approved(),url))){
+                    finishReload(page,"Pagina a fost reîncărcată.",false);
+                }
+            }
+            @Override public void onReceivedError(WebView w,WebResourceRequest request,WebResourceError error){
+                if(!page.closed&&w==page.view&&request.isForMainFrame()&&page.reload!=null&&page.reload.started()){
+                    finishReload(page,"Reîncărcare eșuată: eroare WebView "+error.getErrorCode()+".",true);
+                }
+            }
+            @Override public void onReceivedHttpError(WebView w,WebResourceRequest request,WebResourceResponse response){
+                if(!page.closed&&w==page.view&&request.isForMainFrame()&&page.reload!=null&&page.reload.started()){
+                    finishReload(page,"Reîncărcare eșuată: HTTP "+response.getStatusCode()+".",true);
+                }
+            }
+            @Override public void onPageFinished(WebView w,String url){if(!page.closed&&w==page.view&&(!adBlockEnabled||Objects.equals(page.navigation.approved(),url))){page.navigation.finished(url);cosmetic(page);CookieManager.getInstance().flush();saveSession(false);}}
             @Override public boolean onRenderProcessGone(WebView w,RenderProcessGoneDetail detail){
-                if(page.closed)return true;
+                if(page.closed||w!=page.view)return true;
+                if(page.reload!=null)journal.event("Reîncărcare pagină",page.reload.target,"Procesul WebView s-a oprit în timpul reîncărcării.","Apasă ↻ pentru a încărca din nou adresa tabului.");
                 boolean selected=page==current;runtimes.remove(page.state);destroyPage(page);
                 if(selected){current=null;web=null;refreshSources();
                     handler.post(()->{if(!destroying&&current==null&&browserSession.selected()==page.state){
-                        activatePage(page.state,false);toast("Pagina a fost oprită de WebView. Apasă GO pentru a o reîncărca.");
+                        activatePage(page.state,false);toast("Pagina a fost oprită de WebView. Apasă ↻ pentru a o reîncărca.");
                     }});
                 }
                 return true;
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest req){
+                if(page.closed||w!=page.view)return blockedResponse();
                 Uri requestUrl=req.getUrl();
                 if(AdBlockRules.blocks(requestUrl.getHost(),adBlockEnabled,req.isForMainFrame())){
                     page.blockedAds.incrementAndGet();return blockedResponse();
@@ -527,7 +615,7 @@ public class MainActivity extends Activity {
                 return null;
             }
         });
-        view.setDownloadListener((u,a,c,m,l)->{long gen=page.generation;observeStream(page,u,m,gen);detect(page,u,m,0,0,gen);});
+        view.setDownloadListener((u,a,c,m,l)->{if(page.closed||view!=page.view)return;long gen=page.generation;observeStream(page,u,m,gen);detect(page,u,m,0,0,gen);});
         page.hold=new ImageHold(view,image->{if(page==current&&!page.closed)downloadImage(image);},url->linkOptions(page,url));
     }
 
@@ -540,7 +628,7 @@ public class MainActivity extends Activity {
         if(url==null||!BrowserSession.safeUrl(url)){toast("Introdu un domeniu sau link valid.");return;}
         if(showingDownloads||showingSearch)showDownloads(false);
         if(current==null)return;
-        current.navigation.begin(url,true);current.fallbackPage=null;address.setText(url);
+        cancelReload(current);current.navigation.begin(url,true);current.fallbackPage=null;address.setText(url);
         if(browserSession.navigate(current.state,url,true)){resetPage(current);renderTabs(false);saveSession(false);}
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
         address.clearFocus();web.stopLoading();web.loadUrl(url);
@@ -616,6 +704,8 @@ public class MainActivity extends Activity {
     }
     private String sourceStatus(PageRuntime p){
         if(p==null)return "Pornește un videoclip pentru detectare";
+        if(p.reload!=null)return "Pagina se reîncarcă…";
+        if(p.reloadResult!=null&&!p.reloadResult.equals("Pagina a fost reîncărcată."))return p.reloadResult;
         if(p.youtubeLoading)return "YouTube: caut rezoluțiile disponibile…";
         if(p.youtubeError!=null)return p.youtubeError;
         return MediaObservation.status(p.playerObserved,!p.observedStreams.isEmpty(),MediaObservation.youtube(p.state.url),p.playbackHeight);
@@ -624,7 +714,7 @@ public class MainActivity extends Activity {
         @Override public void run(){
             if(!active)return;
             PageRuntime page=current;
-            if(showingDownloads||showingSearch||page==null||page.closed){handler.postDelayed(this,2500);return;}
+            if(showingDownloads||showingSearch||page==null||page.closed||page.reload!=null){handler.postDelayed(this,2500);return;}
             probeYouTube(page);
             long gen=page.generation;
             // Observe actual HTML media playback, including same-origin frames and open shadow roots.
@@ -668,7 +758,7 @@ public class MainActivity extends Activity {
         PageRuntime page=current;
         refreshing=true;
         shown.clear();boolean hasConfirmed=false;
-        if(page!=null){
+        if(page!=null&&page.reload==null){
             for(Source item:page.sources.values())if(!item.excluded(page)&&item.confirmed(page)){hasConfirmed=true;break;}
             for(Source item:page.sources.values())if(!item.excluded(page)&&(!hasConfirmed||item.confirmed(page)))shown.add(item);
         }
@@ -784,6 +874,7 @@ public class MainActivity extends Activity {
         if(page!=null){
             long matching=page.sources.values().stream().filter(x->x.confirmed(page)&&!x.excluded(page)).count();
             details+="\nAsociate playerului: "+matching+"; surse de reclamă indicate de pagină: "+page.adUrls.size()+". Sursele neconfirmate necesită preview.";
+            if(page.reloadResult!=null)details+="\nReîncărcare: "+page.reloadResult+".";
             details+="\nAdBlock: "+(adBlockEnabled?"activ":"oprit")+"; "+page.blockedAds.get()+" cereri blocate pe pagina curentă; "+serviceAds.get()+" din Service Worker (toate taburile, sesiunea curentă).";
             details+="\nFiltre domenii: "+AdBlockRules.hostCount()+"; filtre pop-up: "+AdBlockRules.popupCount()+". Ferestre blocate: "+page.blockedPopups+"; navigări respinse / cereri de confirmare: "+page.blockedRedirects+" (acest tab).";
             if(MediaObservation.youtube(page.state.url))details+="\nMotor video: yt-dlp "+YouTubeEngine.VERSION+". Reclamele integrate în redare pot rămâne.";
