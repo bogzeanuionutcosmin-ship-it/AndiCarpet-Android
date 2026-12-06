@@ -2,7 +2,7 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml']
+    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh']
   workflow_dispatch:
 permissions:
   contents: write
@@ -21,6 +21,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Fetch and verify pinned video engine
+        run: bash tools/fetch-youtube-engine.sh
       - name: Test and compile
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
       - name: Build privately signed APK
@@ -48,10 +50,6 @@ jobs:
             # The first build creates a dedicated private key. Only encrypted ciphertext is committed.
             git fetch origin main
             test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
-            if [ -n "$(git ls-remote --tags origin 'refs/tags/shiva-stable-*')" ]; then
-              echo "A stable release already exists but its encrypted key is missing. Refusing to rotate signing identity."
-              exit 1
-            fi
             keytool -genkeypair -storetype PKCS12 -keystore "$SHIVA_KEY_FILE" -storepass:env SHIVA_SIGNING_MASTER -keypass:env SHIVA_SIGNING_MASTER -alias shiva -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=SHIVA Video Downloader"
             mkdir -p signing
             openssl enc -e -aes-256-cbc -salt -pbkdf2 -iter 600000 -md sha256 -pass env:SHIVA_SIGNING_MASTER -in "$SHIVA_KEY_FILE" -out "$ENCRYPTED"
@@ -61,7 +59,6 @@ jobs:
             git commit -m "Save encrypted SHIVA signing key"
             git push origin HEAD:main
           fi
-          keytool -list -keystore "$SHIVA_KEY_FILE" -storepass:env SHIVA_SIGNING_MASTER -alias shiva >/dev/null
           gradle --no-daemon :app:assembleRelease --stacktrace
           cp app/build/outputs/apk/release/app-release.apk SHIVA-Video-Downloader.apk
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"

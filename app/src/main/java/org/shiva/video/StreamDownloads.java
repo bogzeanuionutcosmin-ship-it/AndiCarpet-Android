@@ -17,6 +17,7 @@ final class StreamDownloads {
         final String id,title;
         volatile String state="În așteptare",error="",uri="",mime="video/mp4";
         volatile int done,total;
+        volatile String progressUnit="segmente";
         volatile long bytes;
         Job(String id,String title){this.id=id;this.title=title;}
         boolean active(){return state.equals("În așteptare")||state.equals("Se descarcă")||state.equals("Se asamblează");}
@@ -36,20 +37,20 @@ final class StreamDownloads {
             for(int i=0;i<a.length();i++){
                 JSONObject o=a.getJSONObject(i);Job j=new Job(o.getString("id"),o.getString("title"));
                 j.state=o.getString("state");j.error=o.optString("error");j.uri=o.optString("uri");j.mime=o.optString("mime","video/mp4");j.bytes=o.optLong("bytes");
-                j.done=o.optInt("done");j.total=o.optInt("total");
+                j.done=o.optInt("done");j.total=o.optInt("total");j.progressUnit=o.optString("progressUnit","segmente");
                 if(j.active()){j.state="Eșuat";j.error="Aplicația a fost închisă înainte de finalizare. Repornește descărcarea.";}
                 jobs.add(j);
             }
         }catch(Exception ignored){}
         File dir=new File(c.getCacheDir(),"stream-work");File[] stale=dir.listFiles();
-        if(stale!=null)for(File f:stale)if(f.isFile())f.delete();
+        if(stale!=null)for(File f:stale)removeTree(f);
         persist();
     }
     synchronized List<Job> snapshot(){return new ArrayList<>(jobs);}
     private synchronized void persist(){
         JSONArray a=new JSONArray();
         for(Job j:jobs)try{JSONObject o=new JSONObject();o.put("id",j.id);o.put("title",j.title);o.put("state",j.state);o.put("error",j.error);
-            o.put("uri",j.uri);o.put("mime",j.mime);o.put("bytes",j.bytes);o.put("done",j.done);o.put("total",j.total);a.put(o);}catch(JSONException ignored){}
+            o.put("uri",j.uri);o.put("mime",j.mime);o.put("bytes",j.bytes);o.put("done",j.done);o.put("total",j.total);o.put("progressUnit",j.progressUnit);a.put(o);}catch(JSONException ignored){}
         history.edit().putString("history",a.toString()).apply();
     }
     synchronized boolean enqueue(StreamManifest.Variant v,String agent){
@@ -59,6 +60,72 @@ final class StreamDownloads {
         jobs.add(0,j);
         while(jobs.size()>100){int k=jobs.size()-1;if(jobs.get(k).active())break;jobs.remove(k);}
         persist();executor.execute(()->run(j,v,agent));return true;
+    }
+    synchronized boolean enqueueYouTube(YouTubeFormats.Choice choice){
+        if(executor.getQueue().remainingCapacity()==0)return false;
+        String id=UUID.randomUUID().toString();
+        Job j=new Job(id,choice.title+" · "+choice.video.height+"p · YouTube");
+        j.progressUnit="%";j.total=100;j.mime=choice.ext.equals("webm")?"video/webm":"video/mp4";
+        jobs.add(0,j);
+        while(jobs.size()>100&&!jobs.get(jobs.size()-1).active())jobs.remove(jobs.size()-1);
+        persist();executor.execute(()->runYouTube(j,choice));return true;
+    }
+    private static void removeTree(File f){
+        if(f.isDirectory()){File[] children=f.listFiles();if(children!=null)for(File c:children)removeTree(c);}
+        f.delete();
+    }
+    private static long sizeOf(File dir){
+        File[] items=dir.listFiles();long size=0;
+        if(items!=null)for(File f:items)if(f.isFile())size+=f.length();
+        return size;
+    }
+    private void runYouTube(Job j,YouTubeFormats.Choice selected){
+        File dir=new File(new File(context.getCacheDir(),"stream-work"),"youtube-"+j.id);
+        Uri published=null;
+        try{
+            if(!dir.mkdirs())throw new IOException("Cache directory unavailable");
+            j.state="Se descarcă";persist();
+            // Revalidate public availability and absence of protected formats before transferring.
+            YouTubeFormats.Choice choice=null;
+            for(YouTubeFormats.Choice c:YouTubeEngine.resolve(context,selected.videoId))if(c.key().equals(selected.key())){choice=c;break;}
+            if(choice==null)throw new YouTubeFormats.Failure("Rezoluția s-a schimbat. Reîncarcă pagina și alege din nou.");
+            File video=new File(dir,"video."+choice.video.ext);
+            File output=video;
+            final boolean separate=choice.audio!=null;
+            YouTubeEngine.download(context,choice.videoId,choice.video,video,p->{
+                j.done=Math.max(j.done,(int)(p*(separate?.70:.97)));j.bytes=sizeOf(dir);
+            });
+            if(separate){
+                File audio=new File(dir,"audio."+choice.audio.ext);
+                YouTubeEngine.download(context,choice.videoId,choice.audio,audio,p->{
+                    j.done=Math.max(j.done,70+(int)(p*.27));j.bytes=sizeOf(dir);
+                });
+                j.state="Se asamblează";persist();
+                output=new File(dir,"final."+choice.ext);
+                mux(video,audio,output,choice.ext.equals("webm")?MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM:MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            }
+            validateVideoAudio(output);
+            j.state="Se asamblează";j.done=98;persist();
+            ContentValues values=new ContentValues();
+            String title=choice.title.replaceAll("[^\\p{L}\\p{N}._ -]","_").trim();
+            if(title.isEmpty())title="YouTube";if(title.length()>90)title=title.substring(0,90);
+            values.put(MediaStore.Downloads.DISPLAY_NAME,title+"_"+j.id.substring(0,8)+"."+choice.ext);
+            values.put(MediaStore.Downloads.MIME_TYPE,j.mime);
+            values.put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS);
+            values.put(MediaStore.Downloads.IS_PENDING,1);
+            ContentResolver cr=context.getContentResolver();
+            published=cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);if(published==null)throw new IOException();
+            try(InputStream in=new FileInputStream(output);OutputStream out=cr.openOutputStream(published)){
+                if(out==null)throw new IOException();byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1)out.write(buffer,0,n);
+            }
+            ContentValues ready=new ContentValues();ready.put(MediaStore.Downloads.IS_PENDING,0);
+            if(cr.update(published,ready,null,null)!=1)throw new IOException();
+            j.uri=published.toString();j.bytes=output.length();j.done=100;j.state="Finalizat";published=null;
+        }catch(Exception|LinkageError e){
+            if(published!=null)try{context.getContentResolver().delete(published,null,null);}catch(Exception ignored){}
+            j.error=e instanceof StreamManifest.Unsupported?e.getMessage():YouTubeEngine.error(e);
+            j.state="Eșuat";journal.event("YouTube",YouTubeFormats.url(selected.videoId),j.error,"Reîncarcă pagina, verifică spațiul liber și folosește un clip public pentru care ai drept de descărcare.");
+        }finally{removeTree(dir);persist();}
     }
     private StreamManifest.Track hlsTrack(StreamNetwork network,String url) throws IOException {
         StreamNetwork.Manifest m=network.manifest(url);
@@ -125,13 +192,29 @@ final class StreamDownloads {
         try{e.setDataSource(file.getAbsolutePath());int index=findTrack(e,"video/");if(index<0)throw new StreamManifest.Unsupported("Rezultatul nu conține o pistă video validă.");e.selectTrack(index);if(e.getSampleTime()<0)throw new StreamManifest.Unsupported("Pista video este goală.");}
         finally{e.release();}
     }
+    private static void validateVideoAudio(File file)throws IOException{
+        MediaExtractor e=new MediaExtractor();
+        try{
+            e.setDataSource(file.getAbsolutePath());int vi=findTrack(e,"video/"),ai=findTrack(e,"audio/");
+            if(vi<0||ai<0)throw new StreamManifest.Unsupported("Fișierul final nu are ambele piste, video și audio.");
+            for(int i:new int[]{vi,ai}){
+                e.selectTrack(i);
+                if(e.getSampleTime()<0||(e.getSampleFlags()&MediaExtractor.SAMPLE_FLAG_ENCRYPTED)!=0)
+                    throw new StreamManifest.Unsupported("Pistă goală sau protejată.");
+                e.unselectTrack(i);
+            }
+        }finally{e.release();}
+    }
     private static void mux(File video,File audio,File output) throws IOException{
+        mux(video,audio,output,MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+    }
+    private static void mux(File video,File audio,File output,int container) throws IOException{
         MediaExtractor v=new MediaExtractor(),a=new MediaExtractor();MediaMuxer mux=null;boolean success=false;
         try{
             v.setDataSource(video.getAbsolutePath());a.setDataSource(audio.getAbsolutePath());
             int vi=findTrack(v,"video/"),ai=findTrack(a,"audio/");if(vi<0||ai<0)throw new StreamManifest.Unsupported("Piste video/audio incompatibile cu MP4.");
             v.selectTrack(vi);a.selectTrack(ai);
-            mux=new MediaMuxer(output.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            mux=new MediaMuxer(output.getAbsolutePath(),container);
             int vo=mux.addTrack(v.getTrackFormat(vi)),ao=mux.addTrack(a.getTrackFormat(ai));mux.start();
             long v0=v.getSampleTime(),a0=a.getSampleTime();if(v0<0||a0<0)throw new StreamManifest.Unsupported("Pistă video/audio goală.");
             long origin=Math.min(v0,a0);

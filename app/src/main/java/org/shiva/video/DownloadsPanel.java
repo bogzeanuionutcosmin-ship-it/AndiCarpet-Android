@@ -106,7 +106,7 @@ final class DownloadsPanel extends LinearLayout {
             if(j.total<=0||j.state.equals("Se asamblează"))p.setIndeterminate(true);
             else{p.setMax(j.total);p.setProgress(j.done);}
             row.addView(p,new LayoutParams(-1,dp(8)));
-            if(j.total>0)row.addView(label(j.done+" / "+j.total+" segmente",12,MUTED));
+            if(j.total>0)row.addView(label(j.progressUnit.equals("%")?j.done+"%":j.done+" / "+j.total+" segmente",12,MUTED));
         }else{
             Button action=btn(j.state.equals("Finalizat")?"Deschide video":"Detalii eroare / Copiază");
             LayoutParams bp=new LayoutParams(-1,dp(40));bp.topMargin=dp(8);row.addView(action,bp);

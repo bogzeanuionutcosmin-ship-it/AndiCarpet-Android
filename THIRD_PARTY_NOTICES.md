@@ -1,0 +1,17 @@
+# SHIVA video downloader — open-source notices
+
+SHIVA's application source is licensed under GNU General Public License version 3 (see LICENSE), as approved by its owner. No warranty. Source for this APK and build instructions are available in this public repository; each released APK points to the exact source commit.
+
+## Bundled engine and runtime
+
+- youtubedl-android / common **0.18.1** — GPL-3.0, yausername and contributors. Complete upstream source, license and native build recipes: https://github.com/yausername/youtubedl-android/tree/0.18.1 . Maven coordinate: io.github.junkfood02.youtubedl-android:library:0.18.1.
+- yt-dlp **2026.12.06**, copyright yt-dlp contributors and upstream contributors, Unlicense and bundled notices: https://github.com/yt-dlp/yt-dlp/tree/2026.12.06 . Official executable zip: https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06 . Exact digest and retrieval recipe in tools/fetch-youtube-engine.sh.
+- yt-dlp-ejs **0.9.0**, bundled by upstream yt-dlp, ISC/MIT: https://github.com/yt-dlp/ejs .
+- QuickJS, MIT (Fabrice Bellard, Charlie Gordon and contributors); included by the Android wrapper. Source: https://github.com/bellard/quickjs and build information in the Android wrapper source.
+- Python 3.11 runtime and bundled standard library, Python Software Foundation license and third-party notices: https://github.com/python/cpython/tree/v3.11.10 ; distribution and native runtime build recipes are available from the wrapper's tagged source and referenced Termux packages. 
+- Kotlin standard library (Apache-2.0): https://github.com/JetBrains/kotlin .
+- AndroidX (Apache-2.0): https://github.com/androidx/androidx .
+- Jackson (Apache-2.0): https://github.com/FasterXML/jackson .
+- Apache Commons IO (Apache-2.0): https://github.com/apache/commons-io .
+
+All third-party software retains its applicable copyright and license; see each linked upstream version for full notices and corresponding source. This app does not bundle FFmpeg.

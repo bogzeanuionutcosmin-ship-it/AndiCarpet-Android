@@ -128,7 +128,7 @@ final class ReverseSearchPanel extends LinearLayout {
         current.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String value=key.getText().toString().trim();
             if(!value.matches("[A-Za-z0-9_-]{20,200}")){key.setError("Introdu cheia API completă.");return;}
-            try{secrets.save(value);key.setText("");current.dismiss();refresh();if(thenSearch)requestSearch();}
+            try{secrets.save(value);key.setText("");current.dismiss();refresh();if(thenSearch)a.getWindow().getDecorView().post(()->requestSearch());}
             catch(Exception e){key.setError("Cheia nu a putut fi salvată pe acest dispozitiv.");}
         });
     }
