@@ -27,7 +27,8 @@ public class MainActivity extends Activity {
     private LinearLayout mediaActions;
     private MediaPreview mediaPreview;
     private String mediaScript="(function(){return {videos:[]}})()",manifestScript="";
-    private FrameLayout pageHost;
+    private BrowserViewport.Host pageHost;
+    private BrowserViewport.Controls expandedBar;
     private TextView currentTabTitle;
     private Button tabOverview;
     private Dialog tabDialog;
@@ -187,6 +188,7 @@ public class MainActivity extends Activity {
         }
         browserTab.setSelected(true);
         browserTab.setOnClickListener(v->showDownloads(false));
+        browserTab.setOnLongClickListener(v->{showPanel(0);setFullscreen(true);return true;});
         downloadsTab.setOnClickListener(v->showDownloads(true));
         searchTab.setOnClickListener(v->showPanel(2));
         menu.setOnClickListener(v->showMenu());
@@ -218,13 +220,18 @@ public class MainActivity extends Activity {
         address.setOnEditorActionListener((v,action,event)->{if(action==EditorInfo.IME_ACTION_GO){openAddress();return true;}return false;});
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
         progress.setProgressTintList(ColorStateList.valueOf(0xff60a5fa));browserPanel.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
-        pageHost=new FrameLayout(this);pageHost.setBackgroundColor(ThemePrefs.color(this,BG));browserPanel.addView(pageHost,new LinearLayout.LayoutParams(-1,0,1));
+        pageHost=new BrowserViewport.Host(this);pageHost.setBackgroundColor(ThemePrefs.color(this,BG));
+        expandedBar=new BrowserViewport.Controls(this,pageHost,()->setFullscreen(false));expandedBar.setVisibility(View.GONE);
+        browserPanel.addView(expandedBar,new LinearLayout.LayoutParams(-1,dp(44)));
+        browserPanel.addView(pageHost,new LinearLayout.LayoutParams(-1,0,1));
 
         LinearLayout bottom=vertical();bottomBar=bottom;bottom.setBackgroundColor(ThemePrefs.color(this,PANEL));bottom.setPadding(dp(8),dp(2),dp(8),dp(3));browserPanel.addView(bottom);
         LinearLayout statusRow=new LinearLayout(this);statusRow.setGravity(Gravity.CENTER_VERTICAL);bottom.addView(statusRow,new LinearLayout.LayoutParams(-1,dp(36)));
         status=label("Caut automat playerul și sursele…",12,MUTED);
         status.setSingleLine(true);status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         status.setOnClickListener(v->showMediaStatus());statusRow.addView(status,new LinearLayout.LayoutParams(0,-1,1));status.setGravity(Gravity.CENTER_VERTICAL);
+        ImageButton expandPage=UiIcons.button(this,R.drawable.ic_fullscreen,"Extinde pagina și ajustează dimensiunea",PANEL);
+        expandPage.setPadding(dp(7),dp(7),dp(7),dp(7));statusRow.addView(expandPage,new LinearLayout.LayoutParams(dp(40),dp(36)));expandPage.setOnClickListener(v->setFullscreen(true));
         ImageButton info=UiIcons.button(this,R.drawable.ic_info,"Detalii video și diagnostic",PANEL);
         info.setPadding(dp(8),dp(8),dp(8),dp(8));statusRow.addView(info,new LinearLayout.LayoutParams(dp(36),dp(36)));info.setOnClickListener(v->showMediaStatus());
         mediaActions=new LinearLayout(this);mediaActions.setGravity(Gravity.CENTER_VERTICAL);bottom.addView(mediaActions,new LinearLayout.LayoutParams(-1,dp(46)));
@@ -385,7 +392,7 @@ public class MainActivity extends Activity {
         PageRuntime p=current;if(p==null)return;
         String u=p.state.url;
         String[] labels={sites.desktop(u)?"Mod mobil":"Mod desktop",sites.excepted(u)?"AdBlock site: pornește":"AdBlock site: oprește",
-            "Ecran complet","Traducere pagină • "+(autoTranslate()?"EN automat":"manual"),"Caută în pagină","Suspendă celelalte taburi"};
+            "Extinde / potrivește pagina","Traducere pagină • "+(autoTranslate()?"EN automat":"manual"),"Caută în pagină","Suspendă celelalte taburi"};
         new AlertDialog.Builder(this).setTitle("Browser • opțiuni").setItems(labels,(d,i)->{
             if(i==0||i==1){if(!BrowserSession.safeUrl(u)){toast("Deschide întâi un site.");return;}
                 if(i==0)sites.toggleDesktop(u);else sites.toggleAds(u);
@@ -434,9 +441,11 @@ public class MainActivity extends Activity {
     private void setFullscreen(boolean enabled){
         fullBrowser=enabled;int visibility=enabled?View.GONE:View.VISIBLE;
         for(View v:new View[]{topBar,tabBar,addressBar,bottomBar})if(v!=null)v.setVisibility(visibility);
-        if(enabled)getWindow().getDecorView().setSystemUiVisibility(5894);
-        else getWindow().getDecorView().setSystemUiVisibility(0);
-        if(enabled&&customVideo==null)toast("Apasă Înapoi pentru a ieși din ecran complet.");
+        boolean expanded=enabled&&customVideo==null;
+        if(!expanded&&pageHost!=null)pageHost.fit(BrowserViewport.NORMAL);
+        if(expandedBar!=null){expandedBar.setVisibility(expanded?View.VISIBLE:View.GONE);expandedBar.refresh();}
+        if(enabled&&address!=null){address.clearFocus();((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);}
+        BrowserViewport.immersive(this,enabled);
     }
     private void hideCustomVideo(){
         if(customVideo!=null){activityRoot.removeView(customVideo);customVideo=null;WebChromeClient.CustomViewCallback cb=customVideoCallback;customVideoCallback=null;if(cb!=null)cb.onCustomViewHidden();setFullscreen(false);}
@@ -778,6 +787,7 @@ public class MainActivity extends Activity {
     private boolean alive(PageRuntime page,long gen){return !destroying&&!page.closed&&page.generation==gen;}
     private void configureBrowser(PageRuntime page){
         WebView view=page.view;
+        BrowserViewport.configure(view);
         page.translation=new PageTranslation(this,view,()->active&&!destroying&&!page.closed&&page==current&&page.view==view&&!showingDownloads&&!showingSearch&&lockOverlay==null&&page.reload==null&&BrowserSession.safeUrl(page.state.url));
         WebSettings s=view.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);

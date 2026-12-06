@@ -21,6 +21,10 @@ public final class PrivateBrowserActivity extends Activity {
     private boolean leaving,wasPaused,active,ready,autoTranslate,mlkitReady;
     private String lastUrl="";
     private PageTranslation translation;
+    private BrowserViewport.Host host;
+    private BrowserViewport.Controls expandedBar;
+    private LinearLayout headerRow,toolbar;
+    private boolean expanded;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable translateTick=new Runnable(){public void run(){
         if(!active||leaving)return;
@@ -43,15 +47,24 @@ public final class PrivateBrowserActivity extends Activity {
         }
         try(InputStream ads=getAssets().open("ad_hosts.txt");InputStream pops=getAssets().open("popup_hosts.txt")){AdBlockRules.install(ads,pops);}catch(IOException ignored){}
         LinearLayout layout=new LinearLayout(this);layout.setOrientation(1);layout.setBackgroundColor(0xff17131f);
-        TextView header=new TextView(this);header.setText("  INCOGNITO • sesiune separată");header.setTextSize(17);header.setTextColor(Color.WHITE);layout.addView(header);
-        LinearLayout toolbar=new LinearLayout(this);layout.addView(toolbar,new LinearLayout.LayoutParams(-1,UiIcons.dp(this,48)));
+        if(android.os.Build.VERSION.SDK_INT>=30){getWindow().setDecorFitsSystemWindows(false);layout.setOnApplyWindowInsetsListener((v,insets)->{
+            android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+            v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;
+        });}
+        headerRow=new LinearLayout(this);headerRow.setGravity(Gravity.CENTER_VERTICAL);layout.addView(headerRow,new LinearLayout.LayoutParams(-1,UiIcons.dp(this,44)));
+        TextView header=new TextView(this);header.setText("  INCOGNITO");header.setTextSize(17);header.setTextColor(Color.WHITE);headerRow.addView(header,new LinearLayout.LayoutParams(0,-2,1));
+        toolbar=new LinearLayout(this);layout.addView(toolbar,new LinearLayout.LayoutParams(-1,UiIcons.dp(this,48)));
         Button back=new Button(this);back.setText("‹");toolbar.addView(back);back.setOnClickListener(v->onBackPressed());
         address=new EditText(this);address.setSingleLine(true);address.setHint("Adresă sau caută");address.setInputType(17);address.setImeOptions(EditorInfo.IME_ACTION_GO);toolbar.addView(address,new LinearLayout.LayoutParams(0,-1,1));
         Button go=new Button(this);go.setText("GO");toolbar.addView(go);go.setOnClickListener(v->navigate());address.setOnEditorActionListener((v,a,e)->{if(a==EditorInfo.IME_ACTION_GO){navigate();return true;}return false;});
         Button close=new Button(this);close.setText("×");toolbar.addView(close);close.setOnClickListener(v->closeSession());
         autoTranslate=getIntent().getBooleanExtra(PageTranslation.PREFERENCE,true);
-        Button translate=new Button(this);translate.setText(autoTranslate?"EN":"Original");translate.setTextSize(10);translate.setAllCaps(false);translate.setMinWidth(0);translate.setMinimumWidth(0);translate.setPadding(UiIcons.dp(this,6),0,UiIcons.dp(this,6),0);toolbar.addView(translate,new LinearLayout.LayoutParams(UiIcons.dp(this,64),-1));
-        web=new WebView(this);layout.addView(web,new LinearLayout.LayoutParams(-1,0,1));setContentView(layout);
+        Button translate=new Button(this);translate.setText(autoTranslate?"EN":"Original");translate.setTextSize(10);translate.setAllCaps(false);translate.setMinWidth(0);translate.setMinimumWidth(0);translate.setPadding(UiIcons.dp(this,6),0,UiIcons.dp(this,6),0);headerRow.addView(translate,new LinearLayout.LayoutParams(UiIcons.dp(this,64),-1));
+        ImageButton expand=UiIcons.button(this,R.drawable.ic_fullscreen,"Extinde pagina și ajustează dimensiunea",0xff1a2636);headerRow.addView(expand,new LinearLayout.LayoutParams(UiIcons.dp(this,44),-1));expand.setOnClickListener(v->expandPage(true));
+        host=new BrowserViewport.Host(this);expandedBar=new BrowserViewport.Controls(this,host,()->expandPage(false));expandedBar.setVisibility(View.GONE);
+        layout.addView(expandedBar,new LinearLayout.LayoutParams(-1,UiIcons.dp(this,44)));
+        layout.addView(host,new LinearLayout.LayoutParams(-1,0,1));web=new WebView(this);host.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        BrowserViewport.configure(web);setContentView(layout);layout.requestApplyInsets();
         translation=new PageTranslation(this,web,()->active&&!leaving&&ready&&web!=null&&BrowserSession.safeUrl(lastUrl));
         if(autoTranslate)initializeTranslation();
         translate.setOnClickListener(v->{autoTranslate=!autoTranslate;translate.setText(autoTranslate?"EN":"Original");translation.globalChanged(autoTranslate);if(autoTranslate){initializeTranslation();if(mlkitReady)translation.tick(true);}});
@@ -70,11 +83,18 @@ public final class PrivateBrowserActivity extends Activity {
         String url=getIntent().getStringExtra("url");if(BrowserSession.safeUrl(url))web.loadUrl(url);else address.requestFocus();
     }
     private void navigate(){String u=UrlInput.resolveAddress(address.getText().toString());if(BrowserSession.safeUrl(u)){web.loadUrl(u);address.clearFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);}}
-    @Override public void onBackPressed(){if(web!=null&&web.canGoBack())web.goBack();else closeSession();}
+    private void expandPage(boolean enabled){
+        expanded=enabled;int visibility=enabled?View.GONE:View.VISIBLE;headerRow.setVisibility(visibility);toolbar.setVisibility(visibility);
+        if(!enabled)host.fit(BrowserViewport.NORMAL);
+        expandedBar.setVisibility(enabled?View.VISIBLE:View.GONE);expandedBar.refresh();
+        if(enabled){address.clearFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);}
+        BrowserViewport.immersive(this,enabled);
+    }
+    @Override public void onBackPressed(){if(expanded){expandPage(false);return;}if(web!=null&&web.canGoBack())web.goBack();else closeSession();}
     private void closeSession(){if(leaving)return;leaving=true;clean();finish();}
     private void clean(){
         active=false;handler.removeCallbacksAndMessages(null);if(translation!=null){translation.close();translation=null;}
-        if(web!=null){web.stopLoading();web.clearHistory();web.clearCache(true);web.clearFormData();web.destroy();web=null;}
+        if(web!=null){web.stopLoading();web.clearHistory();web.clearCache(true);web.clearFormData();if(host!=null)host.removeView(web);web.destroy();web=null;}
         try{WebStorage.getInstance().deleteAllData();CookieManager.getInstance().removeAllCookies(null);CookieManager.getInstance().flush();}catch(RuntimeException ignored){}
     }
     @Override protected void onPause(){active=false;handler.removeCallbacks(translateTick);if(web!=null)web.onPause();wasPaused=true;super.onPause();}

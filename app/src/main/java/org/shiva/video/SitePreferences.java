@@ -27,6 +27,6 @@ final class SitePreferences {
         WebSettings s=view.getSettings();boolean pc=desktop(url);
         String desired=pc?desktopAgent(regular):regular;
         if(!desired.equals(s.getUserAgentString()))s.setUserAgentString(desired);
-        s.setUseWideViewPort(pc);s.setLoadWithOverviewMode(pc);
+        // Viewport behavior is configured once by BrowserViewport, independent of user agent.
     }
 }

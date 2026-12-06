@@ -30,15 +30,15 @@ final class ImageHold {
                 case MotionEvent.ACTION_DOWN:
                     cancel();down=true;consumed=false;epoch++;x=e.getX();y=e.getY();handler.postDelayed(trigger,2000);break;
                 case MotionEvent.ACTION_MOVE:
-                    if(Math.hypot(e.getX()-x,e.getY()-y)>slop)cancel();
+                    if(down&&Math.hypot(e.getX()-x,e.getY()-y)>slop){cancel();epoch++;}
                     break;
-                case MotionEvent.ACTION_POINTER_DOWN:cancel();break;
+                case MotionEvent.ACTION_POINTER_DOWN:cancel();epoch++;break;
                 case MotionEvent.ACTION_UP:
                     boolean result=consumed;
                     boolean tap=down&&!consumed&&e.getEventTime()-e.getDownTime()<=650;
                     cancel();if(tap)tapped.run();return result;
                 case MotionEvent.ACTION_CANCEL:
-                    boolean handled=consumed;cancel();return handled;
+                    boolean handled=consumed;cancel();epoch++;return handled;
             }
             return consumed;
         });
