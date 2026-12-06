@@ -43,7 +43,13 @@ public class MainActivity extends Activity {
     private DownloadsPanel downloadsPanel;
     private ReverseSearchPanel searchPanel;
     private SharedPreferences settings;
-    private volatile boolean adBlockEnabled;
+    private volatile boolean adBlockEnabled,serviceWorkerAdBlock;
+    private SitePreferences sites;
+    private BrowserHistory browsingHistory;
+    private FrameLayout activityRoot;
+    private View topBar,tabBar,addressBar,bottomBar,lockOverlay,customVideo;
+    private android.webkit.WebChromeClient.CustomViewCallback customVideoCallback;
+    private boolean fullBrowser,lockNeeded=true,authenticating;
     private final java.util.concurrent.atomic.AtomicInteger serviceAds=new java.util.concurrent.atomic.AtomicInteger();
     private boolean showingDownloads, showingSearch;
     private Spinner quality;
@@ -68,7 +74,8 @@ public class MainActivity extends Activity {
         String reloadResult;
         volatile WebView view;
         ImageHold hold;
-        String agent,selectedUrl,fallbackPage;
+        String agent,regularAgent,selectedUrl,fallbackPage;
+        volatile boolean adBlock;long lastUsed=SystemClock.elapsedRealtime();
         boolean followBest=true,popup;
         volatile long generation;
         volatile boolean closed;
@@ -138,13 +145,13 @@ public class MainActivity extends Activity {
         journal=new DiagnosticJournal(this);
         streamDownloads=StreamDownloads.get(this);
         settings=getSharedPreferences("browser_settings",MODE_PRIVATE);
-        adBlockEnabled=settings.getBoolean("adblock",true);
+        adBlockEnabled=settings.getBoolean("adblock",true);serviceWorkerAdBlock=adBlockEnabled;sites=new SitePreferences(this);browsingHistory=new BrowserHistory(this);
         try(InputStream ads=getAssets().open("ad_hosts.txt");InputStream popups=getAssets().open("popup_hosts.txt")){
             AdBlockRules.install(ads,popups);
         }catch(IOException ignored){}
         ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient(){
             @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest request){
-                if(AdBlockRules.blocks(request.getUrl().getHost(),adBlockEnabled,request.isForMainFrame())){
+                if(AdBlockRules.blocks(request.getUrl().getHost(),serviceWorkerAdBlock,request.isForMainFrame())){
                     serviceAds.incrementAndGet();return blockedResponse();
                 }
                 return null;
@@ -155,7 +162,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         LinearLayout root=new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
+        root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(ThemePrefs.color(this,BG));
         if(Build.VERSION.SDK_INT>=30) {
             getWindow().setDecorFitsSystemWindows(false);
             root.setOnApplyWindowInsetsListener((v,insets)->{
@@ -163,10 +170,10 @@ public class MainActivity extends Activity {
                 v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;
             });
         }
-        setContentView(root);root.requestApplyInsets();
+        activityRoot=new FrameLayout(this);activityRoot.addView(root,new FrameLayout.LayoutParams(-1,-1));setContentView(activityRoot);root.requestApplyInsets();
 
         // A single compact action bar; every icon has an accessible label and long-press tooltip.
-        LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(8),dp(3),dp(8),dp(3));root.addView(top,new LinearLayout.LayoutParams(-1,dp(52)));
+        LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);top.setPadding(dp(8),dp(3),dp(8),dp(3));root.addView(top,new LinearLayout.LayoutParams(-1,dp(52)));topBar=top;
         ImageView mark=new ImageView(this);mark.setImageResource(R.drawable.shiva_mark);mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);top.addView(mark,new LinearLayout.LayoutParams(dp(30),dp(30)));
         TextView title=label("SHIVA",17,Color.WHITE);title.setTypeface(null,Typeface.BOLD);title.setSingleLine(true);title.setPadding(dp(5),0,0,0);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
@@ -184,7 +191,7 @@ public class MainActivity extends Activity {
         menu.setOnClickListener(v->showMenu());
 
         browserPanel=vertical();root.addView(browserPanel,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout tabLine=new LinearLayout(this);tabLine.setGravity(Gravity.CENTER_VERTICAL);tabLine.setPadding(dp(8),0,dp(8),dp(2));browserPanel.addView(tabLine,new LinearLayout.LayoutParams(-1,dp(42)));
+        LinearLayout tabLine=new LinearLayout(this);tabLine.setGravity(Gravity.CENTER_VERTICAL);tabLine.setPadding(dp(8),0,dp(8),dp(2));browserPanel.addView(tabLine,new LinearLayout.LayoutParams(-1,dp(42)));tabBar=tabLine;
         currentTabTitle=label("Tab nou",13,LIGHT);currentTabTitle.setSingleLine(true);currentTabTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         currentTabTitle.setGravity(Gravity.CENTER_VERTICAL);currentTabTitle.setPadding(dp(9),0,dp(6),0);
         currentTabTitle.setBackground(UiIcons.background(this,PANEL,10));currentTabTitle.setContentDescription("Afișează taburile");
@@ -194,7 +201,7 @@ public class MainActivity extends Activity {
         tabOverview.setOnClickListener(v->showTabList());
         ImageButton addTab=UiIcons.button(this,R.drawable.ic_add,"Deschide tab nou",BLUE);
         LinearLayout.LayoutParams plus=new LinearLayout.LayoutParams(dp(42),dp(40));plus.leftMargin=dp(4);tabLine.addView(addTab,plus);addTab.setOnClickListener(v->newTab("",true));
-        LinearLayout nav=new LinearLayout(this);nav.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout nav=new LinearLayout(this);addressBar=nav;nav.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(-1,dp(48));np.setMargins(dp(8),0,dp(8),0);
         browserPanel.addView(nav,np);
         ImageButton back=UiIcons.button(this,R.drawable.ic_back,"Înapoi",PANEL);nav.addView(back,new LinearLayout.LayoutParams(dp(42),dp(42)));
@@ -210,9 +217,9 @@ public class MainActivity extends Activity {
         address.setOnEditorActionListener((v,action,event)->{if(action==EditorInfo.IME_ACTION_GO){openAddress();return true;}return false;});
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);
         progress.setProgressTintList(ColorStateList.valueOf(0xff60a5fa));browserPanel.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
-        pageHost=new FrameLayout(this);pageHost.setBackgroundColor(BG);browserPanel.addView(pageHost,new LinearLayout.LayoutParams(-1,0,1));
+        pageHost=new FrameLayout(this);pageHost.setBackgroundColor(ThemePrefs.color(this,BG));browserPanel.addView(pageHost,new LinearLayout.LayoutParams(-1,0,1));
 
-        LinearLayout bottom=vertical();bottom.setBackgroundColor(PANEL);bottom.setPadding(dp(8),dp(2),dp(8),dp(3));browserPanel.addView(bottom);
+        LinearLayout bottom=vertical();bottomBar=bottom;bottom.setBackgroundColor(ThemePrefs.color(this,PANEL));bottom.setPadding(dp(8),dp(2),dp(8),dp(3));browserPanel.addView(bottom);
         LinearLayout statusRow=new LinearLayout(this);statusRow.setGravity(Gravity.CENTER_VERTICAL);bottom.addView(statusRow,new LinearLayout.LayoutParams(-1,dp(36)));
         status=label("Caut automat playerul și sursele…",12,MUTED);
         status.setSingleLine(true);status.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -252,13 +259,13 @@ public class MainActivity extends Activity {
         searchPanel=new ReverseSearchPanel(this,url->newTab(url,false));root.addView(searchPanel,new LinearLayout.LayoutParams(-1,0,1));searchPanel.setVisibility(View.GONE);
         activatePage(browserSession.selected(),true);
         updater=new Updater(this,ignored->{if(!destroying){UiIcons.setIcon(menu,updater!=null&&updater.available()?R.drawable.ic_menu_update:R.drawable.ic_menu,updater!=null&&updater.available()?"Meniu, actualizare disponibilă":"Meniu opțiuni SHIVA");}});
-        if(state==null)handleSharedIntent(getIntent());
+        if(state==null){handleSharedIntent(getIntent());if(getIntent().getBooleanExtra("show_downloads",false))showPanel(1);}
         updater.check(false);
     }
 
     private void showDownloads(boolean show){showPanel(show?1:0);}
     private void showPanel(int tab){
-        if(tab!=0)captureCurrentPreview();
+        if(tab!=0){if(fullBrowser)setFullscreen(false);captureCurrentPreview();}
         showingDownloads=tab==1;showingSearch=tab==2;
         if(current!=null&&current.hold!=null)current.hold.invalidate();
         if(web!=null){if(tab==0&&active)web.onResume();else if(tab!=0)web.onPause();}
@@ -270,6 +277,9 @@ public class MainActivity extends Activity {
             ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);address.clearFocus();
         }
         if(showingDownloads&&active)downloadsPanel.start();else downloadsPanel.stop();
+        View visible=tab==0?browserPanel:tab==1?downloadsPanel:searchPanel;
+        if(!android.animation.ValueAnimator.areAnimatorsEnabled())visible.setAlpha(1f);
+        else{visible.animate().cancel();visible.setAlpha(.85f);visible.animate().alpha(1f).setDuration(120).start();}
     }
     private void handleSharedIntent(Intent intent){
         if(intent==null||!Intent.ACTION_SEND.equals(intent.getAction()))return;
@@ -280,16 +290,17 @@ public class MainActivity extends Activity {
             if(uri!=null){showPanel(2);searchPanel.importImage(uri);}
         }else{String shared=intent.getStringExtra(Intent.EXTRA_TEXT);if(shared!=null)open(shared);}
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);handleSharedIntent(intent);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);handleSharedIntent(intent);if(intent.getBooleanExtra("show_downloads",false))showPanel(1);}
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==MediaDestination.PICK_FOLDER&&resultCode==RESULT_OK&&data!=null){MediaDestination.accept(this,data);return;}
         if(requestCode==ReverseSearchPanel.PICK_PHOTO&&resultCode==RESULT_OK&&data!=null&&data.getData()!=null){
             showPanel(2);searchPanel.importImage(data.getData());
         }
     }
 
     private LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
-    private GradientDrawable round(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
+    private GradientDrawable round(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(ThemePrefs.color(this,color));d.setCornerRadius(dp(radius));return d;}
     private TextView label(String t,int size,int color){TextView v=new TextView(this);v.setText(t);v.setTextSize(size);v.setTextColor(color);return v;}
     private Button button(String text,int color){
         Button b=new Button(this);b.setText(text);b.setTextColor(Color.WHITE);b.setTextSize(12);b.setAllCaps(false);
@@ -313,7 +324,12 @@ public class MainActivity extends Activity {
         m.add(0,10,8,"Distribuie pagina").setIcon(R.drawable.ic_share).setEnabled(BrowserSession.safeUrl(page.url));
         m.add(0,11,9,"Cookie-uri terțe • site").setIcon(R.drawable.ic_key).setCheckable(true)
             .setChecked(cookiePolicy.thirdParty(page.url)).setEnabled(BrowserSession.safeUrl(page.url));
-        m.add(0,8,10,"Licențe open-source").setIcon(R.drawable.ic_info);
+        m.add(0,12,10,"Galerie multimedia").setIcon(R.drawable.ic_image_search);
+        m.add(0,13,11,"Incognito").setIcon(R.drawable.ic_shield);
+        m.add(0,14,12,"Istoric").setIcon(R.drawable.ic_clock);
+        m.add(0,15,13,"Opțiuni site / browser").setIcon(R.drawable.ic_browser);
+        m.add(0,16,14,"Setări SHIVA").setIcon(R.drawable.ic_menu);
+        m.add(0,8,15,"Licențe open-source").setIcon(R.drawable.ic_info);
         if(Build.VERSION.SDK_INT>=29)popup.setForceShowIcon(true);
         popup.setOnMenuItemClickListener(item->{
             switch(item.getItemId()){
@@ -321,8 +337,7 @@ public class MainActivity extends Activity {
                     adBlockEnabled=!adBlockEnabled;settings.edit().putBoolean("adblock",adBlockEnabled).apply();
                     toast(adBlockEnabled?"AdBlock activat":"AdBlock dezactivat");
                     for(PageRuntime p:runtimes.values()){
-                        p.navigation.sync(p.state.url);
-                        p.view.getSettings().setSupportMultipleWindows(!adBlockEnabled);
+                        p.navigation.sync(p.state.url);applySite(p,p.state.url);
                     }
                     if(current!=null&&BrowserSession.safeUrl(current.state.url))reloadPage();return true;
                 case 2:diagnosePage();return true;
@@ -335,10 +350,104 @@ public class MainActivity extends Activity {
                 case 9:copyPage();return true;
                 case 10:sharePage();return true;
                 case 11:toggleSiteCookies();return true;
+                case 12:startActivity(new Intent(this,GalleryActivity.class));return true;
+                case 13:startActivity(new Intent(this,PrivateBrowserActivity.class));return true;
+                case 14:showHistory();return true;
+                case 15:showBrowserOptions();return true;
+                case 16:showSettings();return true;
             }
             return false;
         });
         popup.show();
+    }
+    private void applySite(PageRuntime page,String url){
+        page.adBlock=sites.adBlock(url,adBlockEnabled);refreshServiceWorkerFilter();
+        page.view.getSettings().setSupportMultipleWindows(!page.adBlock);
+        cookiePolicy.apply(page.view,url);
+        if(page.regularAgent!=null){sites.apply(page.view,url,page.regularAgent);page.agent=page.view.getSettings().getUserAgentString();}
+    }
+    private void refreshServiceWorkerFilter(){serviceWorkerAdBlock=adBlockEnabled&&runtimes.values().stream().allMatch(p->p.closed||p.adBlock);}
+    private void showHistory(){
+        List<BrowserHistory.Entry> entries=browsingHistory.list();
+        String[] items=new String[entries.size()];for(int i=0;i<items.length;i++){
+            BrowserHistory.Entry e=entries.get(i);items[i]=e.title+"\n"+BrowserCookiePolicy.host(e.url)+" • "+new java.text.SimpleDateFormat("dd.MM HH:mm",Locale.getDefault()).format(new Date(e.time));
+        }
+        AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("Istoric • "+items.length).setNegativeButton("Închide",null)
+            .setNeutralButton("Șterge tot",(d,w)->new AlertDialog.Builder(this).setTitle("Ștergi istoricul?").setMessage("Taburile, bookmark-urile și conectările rămân.").setPositiveButton("Șterge",(x,y)->browsingHistory.clear()).setNegativeButton("Anulează",null).show());
+        if(items.length==0)b.setMessage("Nicio pagină salvată.");else b.setItems(items,(d,i)->{
+            BrowserHistory.Entry e=entries.get(i);new AlertDialog.Builder(this).setTitle(e.title).setItems(new String[]{"Deschide","Tab nou","Elimină din istoric"},(x,k)->{
+                if(k==0)open(e.url);else if(k==1)newTab(e.url,false);else browsingHistory.remove(e.url);
+            }).show();
+        });b.show();
+    }
+    private void showBrowserOptions(){
+        PageRuntime p=current;if(p==null)return;
+        String u=p.state.url;
+        String[] labels={sites.desktop(u)?"Mod mobil":"Mod desktop",sites.excepted(u)?"AdBlock site: pornește":"AdBlock site: oprește",
+            "Ecran complet","Traducere pagină","Caută în pagină","Suspendă celelalte taburi"};
+        new AlertDialog.Builder(this).setTitle("Browser • opțiuni").setItems(labels,(d,i)->{
+            if(i==0||i==1){if(!BrowserSession.safeUrl(u)){toast("Deschide întâi un site.");return;}
+                if(i==0)sites.toggleDesktop(u);else sites.toggleAds(u);
+                applySite(p,u);p.navigation.sync(u);reloadPage();
+            }else if(i==2){showPanel(0);setFullscreen(true);}
+            else if(i==3){showPanel(0);long g=p.generation;WebView v=p.view;PageTranslation.choose(this,v,()->active&&!isDestroyed()&&p==current&&p.view==v&&alive(p,g));}
+            else if(i==4){EditText q=new EditText(this);new AlertDialog.Builder(this).setTitle("Caută în pagină").setView(q).setPositiveButton("Caută",(x,y)->p.view.findAllAsync(q.getText().toString())).setNeutralButton("Următor",(x,y)->p.view.findNext(true)).setNegativeButton("Curăță",(x,y)->p.view.clearMatches()).show();}
+            else{suspendInactive(true);toast("Taburile inactive au fost suspendate.");}
+        }).setNegativeButton("Închide",null).show();
+    }
+    private void showSettings(){
+        String[] options={"Temă • "+ThemePrefs.NAMES[ThemePrefs.index(this)],"Folder de salvare • "+MediaDestination.label(this),
+            "Curăță cache browser","Blocare aplicație • "+(AppLock.enabled(this,"app")?"ON":"OFF"),
+            "Blocare galerie • "+(AppLock.enabled(this,"gallery")?"ON":"OFF"),"Suspendare automată • "+(settings.getBoolean("suspend_tabs",true)?"ON":"OFF")};
+        new AlertDialog.Builder(this).setTitle("Setări SHIVA").setItems(options,(d,i)->{
+            if(i==0)new AlertDialog.Builder(this).setTitle("Temă și culori").setSingleChoiceItems(ThemePrefs.NAMES,ThemePrefs.index(this),(x,k)->{x.dismiss();ThemePrefs.set(this,k);saveSession(true);recreate();}).setNegativeButton("Anulează",null).show();
+            else if(i==1)MediaDestination.choose(this);
+            else if(i==2)new AlertDialog.Builder(this).setTitle("Curăță cache?").setMessage("Elimină miniaturile și cache-ul WebView, nu cookie-urile, istoricul sau descărcările.").setPositiveButton("Curăță",(x,y)->{tabPreviews.clear();if(web!=null)web.clearCache(true);toast("Cache curățat.");}).setNegativeButton("Anulează",null).show();
+            else if(i==3||i==4){
+                String key=i==3?"app":"gallery";boolean enabled=AppLock.enabled(this,key);
+                authenticating=true;AppLock.authenticate(this,enabled?"Dezactivează blocarea":"Activează blocarea",()->{
+                    authenticating=false;AppLock.set(this,key,!enabled);
+                    if(key.equals("app")){lockNeeded=false;if(lockOverlay!=null){activityRoot.removeView(lockOverlay);lockOverlay=null;}if(enabled)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);else getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);}
+                    toast(enabled?"Blocare oprită":"Blocare activată");
+                },()->{authenticating=false;});
+            }else{boolean on=!settings.getBoolean("suspend_tabs",true);settings.edit().putBoolean("suspend_tabs",on).apply();toast(on?"Suspendare automată activată":"Suspendare automată oprită");}
+        }).setNegativeButton("Închide",null).show();
+    }
+    private void suspendInactive(boolean force){
+        if(!force&&!settings.getBoolean("suspend_tabs",true))return;
+        if(!force&&runtimes.size()<=4)return;
+        long now=SystemClock.elapsedRealtime();List<PageRuntime> sorted=new ArrayList<>(runtimes.values());sorted.sort(Comparator.comparingLong(p->p.lastUsed));
+        for(PageRuntime p:sorted){
+            if(p==current||p.reload!=null||(!force&&(now-p.lastUsed<120000||runtimes.size()<=4)))continue;
+            runtimes.remove(p.state);destroyPage(p);
+        }
+    }
+    @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW&&settings!=null&&settings.getBoolean("suspend_tabs",true))suspendInactive(true);}
+    private void setFullscreen(boolean enabled){
+        fullBrowser=enabled;int visibility=enabled?View.GONE:View.VISIBLE;
+        for(View v:new View[]{topBar,tabBar,addressBar,bottomBar})if(v!=null)v.setVisibility(visibility);
+        if(enabled)getWindow().getDecorView().setSystemUiVisibility(5894);
+        else getWindow().getDecorView().setSystemUiVisibility(0);
+        if(enabled&&customVideo==null)toast("Apasă Înapoi pentru a ieși din ecran complet.");
+    }
+    private void hideCustomVideo(){
+        if(customVideo!=null){activityRoot.removeView(customVideo);customVideo=null;WebChromeClient.CustomViewCallback cb=customVideoCallback;customVideoCallback=null;if(cb!=null)cb.onCustomViewHidden();setFullscreen(false);}
+    }
+    private void coverLock(){
+        if(activityRoot==null||lockOverlay!=null)return;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        LinearLayout l=vertical();l.setBackgroundColor(ThemePrefs.color(this,BG));l.setGravity(Gravity.CENTER);
+        TextView t=label("SHIVA • blocat",21,LIGHT);l.addView(t);
+        Button unlock=button("Deblochează",BLUE);l.addView(unlock,new LinearLayout.LayoutParams(dp(160),dp(48)));unlock.setOnClickListener(v->requestUnlock());
+        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(activityRoot.getWindowToken(),0);l.setClickable(true);lockOverlay=l;activityRoot.addView(l,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void requestUnlock(){
+        if(authenticating||!AppLock.enabled(this,"app"))return;
+        coverLock();authenticating=true;
+        AppLock.authenticate(this,"Deblochează SHIVA",()->{
+            authenticating=false;lockNeeded=false;
+            if(lockOverlay!=null){activityRoot.removeView(lockOverlay);lockOverlay=null;}
+        },()->{authenticating=false;lockNeeded=true;});
     }
     private void toggleSiteCookies(){
         PageRuntime page=current;if(page==null||!BrowserSession.safeUrl(page.state.url))return;
@@ -397,7 +506,7 @@ public class MainActivity extends Activity {
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
         address.clearFocus();
         Dialog dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);tabDialog=dialog;
-        LinearLayout body=vertical();body.setPadding(dp(10),dp(8),dp(10),dp(6));body.setBackgroundColor(BG);
+        LinearLayout body=vertical();body.setPadding(dp(10),dp(8),dp(10),dp(6));body.setBackgroundColor(ThemePrefs.color(this,BG));
         LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);body.addView(bar,new LinearLayout.LayoutParams(-1,dp(48)));
         tabGridTitle=label("Taburi",20,LIGHT);tabGridTitle.setTypeface(null,Typeface.BOLD);bar.addView(tabGridTitle,new LinearLayout.LayoutParams(0,-2,1));
         ImageButton erase=UiIcons.button(this,R.drawable.ic_trash,"Șterge miniaturile locale",PANEL);
@@ -502,6 +611,7 @@ public class MainActivity extends Activity {
     private void activatePage(BrowserSession.Page page,boolean load){
         if(page==null||!browserSession.select(page))return;
         if(current!=null&&current.state!=page){
+            current.lastUsed=SystemClock.elapsedRealtime();
             captureCurrentPreview();
             if(current.hold!=null)current.hold.invalidate();
             current.view.onPause();current.view.setVisibility(View.GONE);
@@ -509,18 +619,18 @@ public class MainActivity extends Activity {
         PageRuntime runtime=runtimes.get(page);boolean create=runtime==null;
         if(create){
             runtime=new PageRuntime(page);runtimes.put(page,runtime);
-            runtime.view=new WebView(this);runtime.view.setBackgroundColor(BG);
+            runtime.view=new WebView(this);runtime.view.setBackgroundColor(ThemePrefs.color(this,BG));
             pageHost.addView(runtime.view,new FrameLayout.LayoutParams(-1,-1));configureBrowser(runtime);
         }
-        current=runtime;web=runtime.view;web.setVisibility(View.VISIBLE);
+        current=runtime;runtime.lastUsed=SystemClock.elapsedRealtime();web=runtime.view;web.setVisibility(View.VISIBLE);
         if(active&&!showingDownloads&&!showingSearch)web.onResume();else web.onPause();
         address.setText(page.url);address.clearFocus();downloadReady();
         renderTabs(true);refreshSources();renderProgress(runtime);saveSession(false);
-        if(create&&load&&!page.url.isEmpty()){runtime.navigation.begin(page.url,false);cookiePolicy.apply(web,page.url);web.loadUrl(page.url);}
+        if(create&&load&&!page.url.isEmpty()){runtime.navigation.begin(page.url,false);applySite(runtime,page.url);web.loadUrl(page.url);}
     }
     private void destroyPage(PageRuntime runtime){
         if(runtime==null||runtime.closed)return;
-        if(runtime==current)closePreview();runtime.reload=null;runtime.closed=true;runtime.generation++;cancelYouTubeProbe(runtime);if(runtime.hold!=null)runtime.hold.close();
+        if(runtime==current)closePreview();runtime.reload=null;runtime.closed=true;refreshServiceWorkerFilter();runtime.generation++;cancelYouTubeProbe(runtime);if(runtime.hold!=null)runtime.hold.close();
         pageHost.removeView(runtime.view);runtime.view.destroy();
     }
     private void closePage(BrowserSession.Page page){
@@ -545,7 +655,7 @@ public class MainActivity extends Activity {
     }
     private void reloadPage(){
         PageRuntime p=current;if(p==null||p.closed||web==null)return;
-        String target=PageReload.target(p.navigation.approved(),p.state.url,p.view.getUrl(),adBlockEnabled);
+        String target=PageReload.target(p.navigation.approved(),p.state.url,p.view.getUrl(),p.adBlock);
         if(target==null){toast("Deschide mai întâi o pagină.");return;}
         cancelReload(p);
         p.view.stopLoading();
@@ -575,12 +685,12 @@ public class MainActivity extends Activity {
     private void startReload(PageRuntime p,PageReload request){
         p.view.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
         if(p==current){if(active&&!showingDownloads&&!showingSearch)p.view.onResume();address.setText(request.target);refreshSources();}
-        cookiePolicy.apply(p.view,request.target);p.view.loadUrl(request.target);
+        applySite(p,request.target);p.view.loadUrl(request.target);
     }
     private void replaceBrowserView(PageRuntime p){
         WebView previous=p.view;
         if(p.hold!=null){p.hold.close();p.hold=null;}
-        p.view=new WebView(this);p.view.setBackgroundColor(BG);
+        p.view=new WebView(this);p.view.setBackgroundColor(ThemePrefs.color(this,BG));
         pageHost.removeView(previous);
         previous.stopLoading();previous.destroy();
         pageHost.addView(p.view,new FrameLayout.LayoutParams(-1,-1));
@@ -607,7 +717,7 @@ public class MainActivity extends Activity {
     }
     private boolean backPage(){
         PageRuntime p=current;if(p==null||p.closed)return false;
-        if(!adBlockEnabled){if(web.canGoBack()){cancelReload(p);web.goBack();return true;}return false;}
+        if(!p.adBlock){if(web.canGoBack()){cancelReload(p);web.goBack();return true;}return false;}
         String target=p.navigation.back();
         if(target==null){toast("Nu există o pagină anterioară în acest tab.");return true;}
         loadApproved(p,target);return true;
@@ -617,12 +727,12 @@ public class MainActivity extends Activity {
         cancelReload(p);p.view.stopLoading();p.fallbackPage=null;
         if(browserSession.navigate(p.state,url,true)){resetPage(p);renderTabs(false);saveSession(false);}
         if(p==current)address.setText(url);
-        cookiePolicy.apply(p.view,url);p.view.loadUrl(url);
+        applySite(p,url);p.view.loadUrl(url);
     }
     private void recoverNavigation(PageRuntime p,WebView w,String url){
         p.blockedRedirects++;w.stopLoading();
         String target=p.navigation.recover();
-        if(target!=null)handler.post(()->{if(!p.closed&&w==p.view&&adBlockEnabled&&Objects.equals(target,p.navigation.approved())){cookiePolicy.apply(w,target);w.loadUrl(target);}});
+        if(target!=null)handler.post(()->{if(!p.closed&&w==p.view&&p.adBlock&&Objects.equals(target,p.navigation.approved())){applySite(p,target);w.loadUrl(target);}});
     }
     private void confirmExternalLink(PageRuntime p,String url,boolean continuation){
         if(p.linkPrompt||p!=current||!active||showingDownloads||showingSearch||!BrowserSession.safeUrl(url))return;
@@ -644,7 +754,7 @@ public class MainActivity extends Activity {
         if(p.closed)return;
         String css="ins.adsbygoogle,[data-ad-slot],[data-ad-unit],.ad-banner,.ad-overlay,.ad-popup,.advertisement,.advertising-banner,#ad-container,#ad-banner,#ad-overlay,iframe[src*='//pagead2.googlesyndication.com/'],iframe[src*='//googleads.g.doubleclick.net/']{display:none!important}";
         String script="(function(){let s=document.getElementById('shiva-ad-slots');"
-            +(adBlockEnabled?"if(!s&&document.head){s=document.createElement('style');s.id='shiva-ad-slots';s.textContent="+JSONObject.quote(css)+";document.head.appendChild(s)}":"if(s)s.remove()")
+            +(p.adBlock?"if(!s&&document.head){s=document.createElement('style');s.id='shiva-ad-slots';s.textContent="+JSONObject.quote(css)+";document.head.appendChild(s)}":"if(s)s.remove()")
             +"})()";
         p.view.evaluateJavascript(script,null);
     }
@@ -662,17 +772,22 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         // With AdBlock on, target=_blank and window.open are checked by the
         // main-frame navigation guard rather than creating unsolicited tabs.
-        s.setMediaPlaybackRequiresUserGesture(true);s.setSupportMultipleWindows(!adBlockEnabled);s.setJavaScriptCanOpenWindowsAutomatically(false);
-        page.agent=s.getUserAgentString();
-        cookiePolicy.apply(view,page.state.url);
+        s.setMediaPlaybackRequiresUserGesture(true);s.setSupportMultipleWindows(!page.adBlock);s.setJavaScriptCanOpenWindowsAutomatically(false);
+        page.regularAgent=s.getUserAgentString();page.agent=page.regularAgent;
+        applySite(page,page.state.url);
         view.setWebChromeClient(new WebChromeClient(){
+            @Override public void onShowCustomView(View content,CustomViewCallback callback){
+                if(page!=current||!active||customVideo!=null){callback.onCustomViewHidden();return;}
+                customVideo=content;customVideoCallback=callback;activityRoot.addView(content,new FrameLayout.LayoutParams(-1,-1));setFullscreen(true);
+            }
+            @Override public void onHideCustomView(){hideCustomVideo();}
             @Override public void onProgressChanged(WebView w,int n){if(page.closed||w!=page.view)return;page.progress=n;renderProgress(page);}
             @Override public void onReceivedTitle(WebView w,String title){
                 if(!page.closed&&w==page.view&&BrowserSession.safeUrl(page.state.url)&&browserSession.rename(page.state,title)){renderTabs(page==current);saveSession(false);}
             }
             @Override public boolean onCreateWindow(WebView w,boolean dialog,boolean gesture,Message msg){
                 if(page.closed||w!=page.view)return false;
-                if(adBlockEnabled){page.blockedPopups++;return false;}
+                if(page.adBlock){page.blockedPopups++;return false;}
                 if(!gesture||page!=current||page.closed||showingDownloads||showingSearch||!(msg.obj instanceof WebView.WebViewTransport))return false;
                 BrowserSession.Page p=browserSession.add("");
                 if(p==null){toast("Numărul maxim de taburi a fost atins.");return false;}
@@ -688,9 +803,9 @@ public class MainActivity extends Activity {
                 Uri uri=req.getUrl();String targetUrl=uri.toString();
                 if(BrowserSession.safeUrl(targetUrl)){
                     if(!req.isForMainFrame())return false;
-                    if(!adBlockEnabled){
+                    if(!page.adBlock){
                         if(req.hasGesture()&&!req.isRedirect()&&page.reload!=null&&!NavigationGuard.sameDocument(page.reload.target,targetUrl))cancelReload(page);
-                        cookiePolicy.apply(w,targetUrl);return false;
+                        applySite(page,targetUrl);return false;
                     }
                     boolean tapped=page==current&&page.navigation.recentTap(SystemClock.uptimeMillis());
                     boolean continuation=req.isRedirect()&&page.navigation.loading();
@@ -699,7 +814,7 @@ public class MainActivity extends Activity {
                         if((req.hasGesture()||tapped)&&!req.isRedirect()&&!NavigationGuard.sameDocument(page.navigation.approved(),targetUrl)){
                             cancelReload(page);page.navigation.begin(targetUrl,true);
                         }
-                        cookiePolicy.apply(w,targetUrl);return false;
+                        applySite(page,targetUrl);return false;
                     }
                     if(decision==NavigationGuard.Decision.USER_LINK&&page==current&&active&&!showingDownloads&&!showingSearch){
                         confirmExternalLink(page,targetUrl,continuation);
@@ -710,7 +825,7 @@ public class MainActivity extends Activity {
                     String id=uri.getLastPathSegment();
                     if(id!=null&&id.matches("[0-9]+")){
                         String target="https://www.facebook.com/reel/"+id+"/";
-                        if(!target.equals(page.fallbackPage)&&(!adBlockEnabled||NavigationGuard.sameSite(page.state.url,target))){
+                        if(!target.equals(page.fallbackPage)&&(!page.adBlock||NavigationGuard.sameSite(page.state.url,target))){
                             page.fallbackPage=target;page.navigation.begin(target,true);w.loadUrl(target);
                         }
                     }
@@ -719,7 +834,7 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView w,String url,android.graphics.Bitmap icon){
                 if(page.closed||w!=page.view)return;
-                if(adBlockEnabled&&!page.navigation.acceptStarted(url)){
+                if(page.adBlock&&!page.navigation.acceptStarted(url)){
                     if(!BrowserSession.safeUrl(url)){w.stopLoading();return;}
                     boolean tapped=page==current&&page.navigation.recentTap(SystemClock.uptimeMillis());
                     // Some navigations (for example form submissions) skip shouldOverrideUrlLoading.
@@ -732,8 +847,8 @@ public class MainActivity extends Activity {
                         return;
                     }
                 }
-                if(!adBlockEnabled)page.navigation.history(url);
-                cookiePolicy.apply(w,url);page.lastPreviewCheck=0;
+                if(!page.adBlock)page.navigation.history(url);
+                applySite(page,url);page.lastPreviewCheck=0;
                 tabPreviews.remove(page.state.id);
                 if(page.reload!=null&&BrowserSession.safeUrl(url)){page.reload.markStarted();page.reloadResult="Reîncărcare în curs";}
                 else if(page.reload==null)page.reloadResult=null;
@@ -746,22 +861,22 @@ public class MainActivity extends Activity {
             }
             @Override public void doUpdateVisitedHistory(WebView w,String url,boolean reload){
                 if(page.closed||w!=page.view||!BrowserSession.safeUrl(url))return;
-                if(adBlockEnabled&&!page.navigation.acceptHistory(url)){recoverNavigation(page,w,url);return;}
+                if(page.adBlock&&!page.navigation.acceptHistory(url)){recoverNavigation(page,w,url);return;}
                 page.navigation.history(url);
                 if(browserSession.navigate(page.state,url,true)){
-                    cookiePolicy.apply(w,url);page.lastPreviewCheck=0;tabPreviews.remove(page.state.id);
+                    applySite(page,url);page.lastPreviewCheck=0;tabPreviews.remove(page.state.id);
                     resetPage(page);if(page==current)address.setText(url);renderTabs(false);saveSession(false);
                     long gen=page.generation;observeStream(page,url,null,gen);detect(page,url,null,0,0,gen);
                 }
             }
             @Override public void onPageCommitVisible(WebView w,String url){
                 if(page.closed||w!=page.view)return;
-                if(BrowserSession.safeUrl(url)&&(!adBlockEnabled||NavigationGuard.sameDocument(page.navigation.approved(),url))){BrowserCookiePolicy.flush();checkPreview(page,w,url);}
+                if(BrowserSession.safeUrl(url)&&(!page.adBlock||NavigationGuard.sameDocument(page.navigation.approved(),url))){BrowserCookiePolicy.flush();checkPreview(page,w,url);}
                 if(page.reload!=null&&page.reload.mayCommit()&&BrowserSession.safeUrl(url)
-                        &&(!adBlockEnabled||NavigationGuard.sameDocument(page.navigation.approved(),url))){
+                        &&(!page.adBlock||NavigationGuard.sameDocument(page.navigation.approved(),url))){
                     finishReload(page,"Pagina a fost reîncărcată.",false);
                 }
-                if(BrowserSession.safeUrl(url)&&(!adBlockEnabled||NavigationGuard.sameDocument(page.navigation.approved(),url)))scanMedia(page);
+                if(BrowserSession.safeUrl(url)&&(!page.adBlock||NavigationGuard.sameDocument(page.navigation.approved(),url)))scanMedia(page);
             }
             @Override public void onReceivedError(WebView w,WebResourceRequest request,WebResourceError error){
                 if(!page.closed&&w==page.view&&request.isForMainFrame()&&page.reload!=null&&page.reload.started()){
@@ -773,7 +888,7 @@ public class MainActivity extends Activity {
                     finishReload(page,"Reîncărcare eșuată: HTTP "+response.getStatusCode()+".",true);
                 }
             }
-            @Override public void onPageFinished(WebView w,String url){if(!page.closed&&w==page.view&&(!adBlockEnabled||Objects.equals(page.navigation.approved(),url))){page.navigation.finished(url);cosmetic(page);BrowserCookiePolicy.flush();checkPreview(page,w,url);scanMedia(page);saveSession(false);}}
+            @Override public void onPageFinished(WebView w,String url){if(!page.closed&&w==page.view&&(!page.adBlock||Objects.equals(page.navigation.approved(),url))){page.navigation.finished(url);browsingHistory.visit(url,page.state.label());cosmetic(page);BrowserCookiePolicy.flush();checkPreview(page,w,url);scanMedia(page);saveSession(false);}}
             @Override public boolean onRenderProcessGone(WebView w,RenderProcessGoneDetail detail){
                 if(page.closed||w!=page.view)return true;
                 if(page.reload!=null)journal.event("Reîncărcare pagină",page.reload.target,"Procesul WebView s-a oprit în timpul reîncărcării.","Apasă ↻ pentru a încărca din nou adresa tabului.");
@@ -788,7 +903,7 @@ public class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest req){
                 if(page.closed||w!=page.view)return blockedResponse();
                 Uri requestUrl=req.getUrl();
-                if(AdBlockRules.blocks(requestUrl.getHost(),adBlockEnabled,req.isForMainFrame())){
+                if(AdBlockRules.blocks(requestUrl.getHost(),page.adBlock,req.isForMainFrame())){
                     page.blockedAds.incrementAndGet();return blockedResponse();
                 }
                 if(!page.closed&&"GET".equals(req.getMethod())){
@@ -849,7 +964,7 @@ public class MainActivity extends Activity {
         cancelReload(current);current.navigation.begin(url,true);current.fallbackPage=null;address.setText(url);
         if(browserSession.navigate(current.state,url,true)){resetPage(current);renderTabs(false);saveSession(false);}
         ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(),0);
-        address.clearFocus();web.stopLoading();cookiePolicy.apply(web,url);web.loadUrl(url);
+        address.clearFocus();web.stopLoading();applySite(current,url);web.loadUrl(url);
     }
     private static boolean isHttps(String value){return BrowserSession.safeUrl(value);}
     private static boolean direct(String url,String mime){
@@ -921,6 +1036,7 @@ public class MainActivity extends Activity {
     private final Runnable scan=new Runnable(){
         @Override public void run(){
             if(!active)return;
+            suspendInactive(false);
             PageRuntime page=current;
             if(showingDownloads||showingSearch||page==null||page.closed||page.reload!=null){handler.postDelayed(this,2500);return;}
             if(tabDialog==null&&page.progress>=100&&SystemClock.elapsedRealtime()-page.lastPreviewCheck>=15000)captureCurrentPreview();
@@ -931,7 +1047,7 @@ public class MainActivity extends Activity {
     };
     /** Passive inspection only: no click, play(), preload change or hidden navigation. */
     private void scanMedia(PageRuntime page){
-        if(!active||page!=current||page.closed||page.reload!=null||showingDownloads||showingSearch||page.view==null)return;
+        if(!active||lockOverlay!=null||page!=current||page.closed||page.reload!=null||showingDownloads||showingSearch||page.view==null)return;
         long gen=page.generation;
         WebView view=page.view;
         cosmetic(page);
@@ -1065,11 +1181,11 @@ public class MainActivity extends Activity {
         String detail=source.label(pos+1);
         if("DASH".equals(kind))detail+=" • preview adaptiv al manifestului";
         mediaPreview=new MediaPreview(this,url,kind,page.agent,source.youtube!=null?null:MediaSelection.origin(page.state.url),
-            title,detail,source.youtube==null?null:source.youtube.videoId,source.w,source.h,()->{
+            title,detail,source.youtube==null?null:source.youtube.videoId,source.w,source.h,source.rate(),source.youtube==null?-1:source.youtube.estimatedSize(),audioOnly->{
                 if(current!=page||!alive(page,gen)||source.excluded(page)||!page.sources.containsValue(source)){
                     toast("Sursa s-a schimbat. Selectează din nou și verifică Preview.");return;
                 }
-                startDownload(source);
+                startDownload(source,audioOnly);
             },()->{if(current==page&&alive(page,gen))reloadPage();},
             (code,error)->{
                 journal.event("Preview",source.url,error,"Verifică sursa și folosește butonul ↻ pentru a reîmprospăta pagina.");
@@ -1081,40 +1197,24 @@ public class MainActivity extends Activity {
             });
         mediaPreview.show();
     }
-    private void startDownload(Source source){
+    private void startDownload(Source source,boolean audioOnly){
         PageRuntime page=current;if(page==null||page.closed||source.excluded(page)||!page.sources.containsValue(source))return;
-        if(source.youtube!=null){
-            if(streamDownloads.enqueueYouTube(source.youtube)){
-                downloadQueued();status.setText("În coadă • vezi Descărcări");
-                handler.postDelayed(()->{if(!isDestroyed()&&current==page)downloadReady();},2800);
-                toast("Descărcare pornită. Păstrează SHIVA deschisă până se finalizează.");
-            }else toast("Coada este plină. Așteaptă finalizarea unei descărcări.");
-            return;
+        boolean queued;
+        if(source.youtube!=null)queued=streamDownloads.enqueueYouTube(source.youtube,audioOnly);
+        else if(source.stream!=null)queued=streamDownloads.enqueue(source.stream,page.agent,audioOnly);
+        else{
+            String name=android.webkit.URLUtil.guessFileName(source.url,null,source.mime);
+            String lower=name.toLowerCase(Locale.ROOT);String mime="video/mp4";
+            if(lower.endsWith(".webm"))mime="video/webm";else if(lower.endsWith(".mkv"))mime="video/x-matroska";else if(lower.endsWith(".mov"))mime="video/quicktime";
+            else if(!lower.endsWith(".mp4"))name="video.mp4";
+            queued=streamDownloads.enqueueDirect(source.url,page.agent,MediaSelection.origin(page.state.url),name,mime,audioOnly);
         }
-        if(source.stream!=null){
-            if(streamDownloads.enqueue(source.stream,page.agent)){
-                downloadQueued();status.setText("Flux în coadă • vezi Descărcări");
-                handler.postDelayed(()->{if(!isDestroyed()&&current==page)downloadReady();},2800);
-                toast("Flux pornit. Păstrează SHIVA deschisă până se finalizează.");
-            }else toast("Coada este plină. Așteaptă finalizarea unui flux.");
-            return;
-        }
-        try{
-            String name=URLUtil.guessFileName(source.url,null,source.mime);
-            name=name.replaceAll("[^a-zA-Z0-9._-]","_");
-            String lower=name.toLowerCase(Locale.ROOT);
-            if(!(lower.endsWith(".mp4")||lower.endsWith(".webm")||lower.endsWith(".mkv")||lower.endsWith(".mov")))name="video.mp4";
-            DownloadManager.Request r=new DownloadManager.Request(Uri.parse(source.url));
-            r.setTitle(name);r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,System.currentTimeMillis()+"_"+name);
-            r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            r.addRequestHeader("User-Agent",page.agent);
-            String origin=MediaSelection.origin(page.state.url);if(origin!=null)r.addRequestHeader("Referer",origin);
-            String cookies=CookieManager.getInstance().getCookie(source.url);if(cookies!=null)r.addRequestHeader("Cookie",cookies);
-            long id=((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
-            journal.attempt(id,"Video",source.url,web.getUrl(),source.w,source.h);
-            downloadQueued();status.setText("Descărcare pornită • Downloads");
-            handler.postDelayed(()->{if(!isDestroyed()&&current==page){downloadReady();}},2800);
-        }catch(Exception e){journal.event("Video",source.url,"Pornirea descărcării a eșuat: "+e.getClass().getSimpleName(),"Verifică linkul și stocarea, apoi încearcă din nou.");toast("Descărcarea nu a putut fi pornită. Vezi Error log.");}
+        if(queued){downloadQueued();status.setText("În coadă • Descărcări în fundal");handler.postDelayed(()->{if(!isDestroyed()&&current==page)downloadReady();},2800);notifyPermission();toast("Descărcare pornită. Vezi progresul în Descărcări.");}
+        else toast("Coada este plină, sursa este deja în coadă sau Android nu a pornit serviciul.");
+    }
+    private void notifyPermission(){
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},763);
     }
     private void observeStream(PageRuntime page,String url,String mime,long gen){
         if(!alive(page,gen)||url==null||url.isEmpty()||MediaSelection.advertising(url)||page.health.unavailable(url,SystemClock.elapsedRealtime()))return;
@@ -1183,7 +1283,7 @@ public class MainActivity extends Activity {
             details+="\nSurse expirate excluse: "+page.health.count(SystemClock.elapsedRealtime())+"; segmente de flux excluse din fișiere directe: "+page.fragments.size()+"; observare MIME player: "+(page.manifestObserver?"activă":"indisponibilă")+".";
             if(page.manifestError!=null)details+="\nManifest: "+page.manifestError;
             if(page.reloadResult!=null)details+="\nReîncărcare: "+page.reloadResult+".";
-            details+="\nAdBlock: "+(adBlockEnabled?"activ":"oprit")+"; "+page.blockedAds.get()+" cereri blocate pe pagina curentă; "+serviceAds.get()+" din Service Worker (toate taburile, sesiunea curentă).";
+            details+="\nAdBlock: "+(page.adBlock?"activ":"oprit")+"; "+page.blockedAds.get()+" cereri blocate pe pagina curentă; "+serviceAds.get()+" din Service Worker (toate taburile, sesiunea curentă).";
             details+="\nFiltre domenii: "+AdBlockRules.hostCount()+"; filtre pop-up: "+AdBlockRules.popupCount()+". Ferestre separate blocate: "+page.blockedPopups+"; navigări respinse: "+page.blockedRedirects+"; confirmări solicitate: "+page.requestedLinks+"; linkuri aprobate: "+page.approvedLinks+" (acest tab).";
             if(MediaObservation.youtube(page.state.url))details+="\nMotor video: yt-dlp "+YouTubeEngine.VERSION+". Reclamele integrate în redare pot rămâne.";
             if(!page.observedStreams.isEmpty())details+="\nFormate observate: "+String.join(", ",new TreeSet<>(page.observedStreams))+".";
@@ -1200,40 +1300,31 @@ public class MainActivity extends Activity {
             String path=Uri.parse(image.url).getPath();String ext="";
             if(path!=null&&path.lastIndexOf('.')>path.lastIndexOf('/'))ext=path.substring(path.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
             String mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
-            if(mime!=null&&!mime.startsWith("image/"))mime=null;
-            if(mime==null)ext="img";
-            String name=URLUtil.guessFileName(image.url,null,mime).replaceAll("[^a-zA-Z0-9._-]","_");
-            if(name.length()>100)name=name.substring(0,100);
-            if(mime==null||!name.toLowerCase(Locale.ROOT).endsWith("."+ext))name="imagine."+ext;
-            DownloadManager.Request r=new DownloadManager.Request(Uri.parse(image.url));
-            r.setTitle(name);
-            r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,System.currentTimeMillis()+"_"+name);
-            r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            r.addRequestHeader("User-Agent",web.getSettings().getUserAgentString());
-            String cookies=CookieManager.getInstance().getCookie(image.url);if(cookies!=null&&!cookies.isEmpty())r.addRequestHeader("Cookie",cookies);
-            long id=((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
-            journal.attempt(id,"Imagine",image.url,web.getUrl(),0,0);
-            toast(image.kind.contains("original")?"Imagine: sursă originală indicată de pagină.":image.kind.equals("variante")?"Imagine: cea mai mare variantă declarată.":"Imagine: sursa disponibilă (originalul neconfirmat).");
-        }catch(Exception e){journal.event("Imagine",image.url,"Pornirea descărcării a eșuat: "+e.getClass().getSimpleName(),"Reîncarcă pagina și încearcă din nou.");toast("Imaginea nu a putut fi descărcată. Vezi Error log.");}
+            if(mime==null||!mime.startsWith("image/"))mime="image/*";
+            String name=android.webkit.URLUtil.guessFileName(image.url,null,mime);
+            if(streamDownloads.enqueueDirect(image.url,web.getSettings().getUserAgentString(),MediaSelection.origin(current.state.url),name,mime,false)){
+                notifyPermission();toast(image.kind.contains("original")?"Imagine originală în coada de descărcări.":"Imagine în coada de descărcări.");
+            }else toast("Sursa este deja în coadă sau coada este plină.");
+        }catch(Exception e){toast("Imaginea nu a putut fi adăugată.");}
     }
     @Override protected void onResume(){
-        super.onResume();active=true;
+        super.onResume();active=true;if(AppLock.enabled(this,"app")&&lockNeeded&&!authenticating)requestUnlock();
         if(web!=null&&!showingDownloads&&!showingSearch)web.onResume();
         handler.removeCallbacks(scan);scan.run();if(updater!=null)updater.resume();if(showingDownloads&&downloadsPanel!=null)downloadsPanel.start();
     }
     @Override protected void onPause(){
-        captureCurrentPreview();active=false;closePreview();saveSession(true);BrowserCookiePolicy.flush();
+        captureCurrentPreview();if(AppLock.enabled(this,"app")&&!authenticating){lockNeeded=true;coverLock();}active=false;closePreview();saveSession(true);BrowserCookiePolicy.flush();
         if(current!=null&&current.hold!=null)current.hold.invalidate();if(web!=null)web.onPause();
         handler.removeCallbacks(scan);if(updater!=null)updater.pause();if(downloadsPanel!=null)downloadsPanel.stop();super.onPause();
     }
     @Override protected void onStop(){saveSession(true);BrowserCookiePolicy.flush();super.onStop();}
     @Override protected void onSaveInstanceState(Bundle out){saveSession(true);BrowserCookiePolicy.flush();super.onSaveInstanceState(out);}
     @Override protected void onDestroy(){
-        closePreview();saveSession(true);BrowserCookiePolicy.flush();if(tabDialog!=null)tabDialog.dismiss();if(tabPreviews!=null)tabPreviews.close();destroying=true;ServiceWorkerController.getInstance().setServiceWorkerClient(null);handler.removeCallbacksAndMessages(null);streamProbes.shutdownNow();youtubeProbes.shutdownNow();
+        hideCustomVideo();closePreview();saveSession(true);BrowserCookiePolicy.flush();if(tabDialog!=null)tabDialog.dismiss();if(tabPreviews!=null)tabPreviews.close();destroying=true;ServiceWorkerController.getInstance().setServiceWorkerClient(null);handler.removeCallbacksAndMessages(null);streamProbes.shutdownNow();youtubeProbes.shutdownNow();
         if(downloadsPanel!=null)downloadsPanel.close();if(searchPanel!=null)searchPanel.close();
         for(PageRuntime page:new ArrayList<>(runtimes.values()))destroyPage(page);runtimes.clear();current=null;web=null;super.onDestroy();
     }
-    @Override public void onBackPressed(){if(showingSearch){if(!searchPanel.back())showPanel(0);}else if(showingDownloads)showPanel(0);else if(!backPage())super.onBackPressed();}
+    @Override public void onBackPressed(){if(lockOverlay!=null){finish();return;}if(customVideo!=null){hideCustomVideo();return;}if(fullBrowser){setFullscreen(false);return;}if(showingSearch){if(!searchPanel.back())showPanel(0);}else if(showingDownloads)showPanel(0);else if(!backPage())super.onBackPressed();}
     private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
 }
 

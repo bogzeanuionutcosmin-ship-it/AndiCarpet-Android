@@ -27,3 +27,9 @@ Licence: https://easylist.to/pages/licence.html . The extraction script,
 `tools/fetch-ad-filters.py`, preserves only unconditional hostname rules and
 hostname-only popup rules, excluding hosts with recognized exceptions and
 major content delivery domains. It is not a full EasyList engine.
+
+## Local media tools
+
+- Shine fixed-point MP3 encoder (LGPL-2.0): https://github.com/toots/shine/tree/1fbbe00843feece1166cc06b6599b91c5401edfa . Built as a separate shared library using the pinned, unmodified corresponding source; full upstream license in app assets `SHINE_LICENSE.txt`. The app's JNI source and reproducible build recipe are in `app/src/main/cpp` and `tools/fetch-shine.sh`.
+- AndroidX Media3 Transformer and Effects 1.5.1 (Apache-2.0): https://github.com/androidx/media/tree/1.5.1 .
+- Google ML Kit on-device translation 17.0.3 and language identification 17.0.6: https://developers.google.com/ml-kit/terms .

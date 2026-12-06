@@ -37,12 +37,12 @@ final class YouTubeFormats {
     static final class Track {
         final String id,ext,vcodec,acodec,previewUrl;
         final int width,height,fps;
-        final double rate;
+        final double rate;final long size;
         Track(JSONObject f){
             id=f.optString("format_id","");ext=f.optString("ext","");previewUrl=f.optString("url","");
             vcodec=f.optString("vcodec","none");acodec=f.optString("acodec","none");
             width=f.optInt("width",0);height=f.optInt("height",0);fps=f.optInt("fps",0);
-            rate=f.optDouble("tbr",f.optDouble("abr",0));
+            rate=f.optDouble("tbr",f.optDouble("abr",0));size=f.optLong("filesize",f.optLong("filesize_approx",-1));
         }
         boolean video(){return !vcodec.equals("none")&&!vcodec.isEmpty();}
         boolean audio(){return !acodec.equals("none")&&!acodec.isEmpty();}
@@ -55,6 +55,7 @@ final class YouTubeFormats {
         final String videoId,title,ext;
         final Track video,audio;
         Choice(String id,String title,Track video,Track audio){videoId=id;this.title=title;this.video=video;this.audio=audio;ext=video.ext;}
+        long estimatedSize(){return video.size>0&&(audio==null||audio.size>0)?video.size+(audio==null?0:audio.size):-1;}
         String key(){return "yt:"+videoId+":"+video.id+(audio==null?"":":"+audio.id);}
         String label(){return video.width+" × "+video.height+(video.fps>30?" · "+video.fps+" fps":"")+" · "+ext.toUpperCase(Locale.ROOT)+" · YouTube"+(audio!=null?" + audio":"");}
     }

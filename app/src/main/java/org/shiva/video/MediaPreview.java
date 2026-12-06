@@ -24,7 +24,9 @@ final class MediaPreview {
     private final Activity a;
     private final String url,kind,agent,referer,title,description,youtubeId;
     private final int width,height;
-    private final Runnable confirmed,reload;
+    private final java.util.function.Consumer<Boolean> confirmed;
+    private final Runnable reload;
+    private final long bitrate,estimatedSize;
     private final BiConsumer<Integer,String> errorReport;
     private AlertDialog dialog;
     private ExoPlayer player;
@@ -36,9 +38,9 @@ final class MediaPreview {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private boolean closed,frame,thumbnail,failed;
     MediaPreview(Activity a,String url,String kind,String agent,String referer,String title,String description,
-                 String youtubeId,int width,int height,Runnable confirmed,Runnable reload,BiConsumer<Integer,String> errorReport){
+                 String youtubeId,int width,int height,long bitrate,long estimatedSize,java.util.function.Consumer<Boolean> confirmed,Runnable reload,BiConsumer<Integer,String> errorReport){
         this.a=a;this.url=url;this.kind=kind;this.agent=agent;this.referer=referer;this.title=title;
-        this.description=description;this.youtubeId=youtubeId;this.width=width;this.height=height;this.confirmed=confirmed;this.reload=reload;this.errorReport=errorReport;
+        this.description=description;this.youtubeId=youtubeId;this.width=width;this.height=height;this.bitrate=bitrate;this.estimatedSize=estimatedSize;this.confirmed=confirmed;this.reload=reload;this.errorReport=errorReport;
     }
     private int dp(float v){return Math.round(v*a.getResources().getDisplayMetrics().density);}
     void show(){
@@ -54,12 +56,22 @@ final class MediaPreview {
         status=new TextView(a);status.setPadding(0,dp(9),0,dp(3));status.setTextColor(0xffcbd5e1);status.setTextSize(13);
         status.setText("Se încarcă sursa selectată…");body.addView(status);
         TextView hint=new TextView(a);hint.setText("Verifică dacă acesta este clipul dorit. Confirmă doar dacă ai dreptul să-l salvezi.");hint.setTextColor(0xffa5b6cb);hint.setTextSize(12);body.addView(hint);
-        dialog=new AlertDialog.Builder(a).setTitle("Preview video").setView(body)
+        CheckBox mp3=new CheckBox(a);mp3.setText("Descarcă doar audio MP3");body.addView(mp3);
+        TextView estimate=new TextView(a);estimate.setTextColor(0xffa5b6cb);estimate.setTextSize(12);estimate.setText(estimatedSize>0?"Dimensiune aproximativă: "+sizeLabel(estimatedSize):"Dimensiune: necunoscută");body.addView(estimate);
+        if("DIRECT".equals(kind)&&youtubeId==null){
+            Button check=new Button(a);check.setText("Estimează dimensiunea");check.setAllCaps(false);body.addView(check);
+            check.setOnClickListener(v->{check.setEnabled(false);estimate.setText("Se verifică dimensiunea…");
+                worker.execute(()->{long n=-1;try{n=DirectTransfer.estimate(url,agent,referer);}catch(Exception ignored){}long result=n;
+                    a.runOnUiThread(()->{if(!closed){estimate.setText(result>0?"Dimensiune aproximativă: "+sizeLabel(result):"Serverul nu indică dimensiunea.");check.setEnabled(true);}});});
+            });
+        }
+        ScrollView scroll=new ScrollView(a);scroll.setFillViewport(false);scroll.addView(body);
+        dialog=new AlertDialog.Builder(a).setTitle("Preview video").setView(scroll)
             .setNegativeButton("Anulează",null).setNeutralButton("Reîncarcă ↻",null).setPositiveButton("Download",null).create();
         dialog.setOnDismissListener(d->release());dialog.show();
         Button start=dialog.getButton(AlertDialog.BUTTON_POSITIVE);start.setEnabled(false);
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{dialog.dismiss();if(reload!=null)reload.run();});
-        start.setOnClickListener(v->{if(!frame&&!(failed&&thumbnail))return;dialog.dismiss();confirmed.run();});
+        start.setOnClickListener(v->{if(!frame&&!(failed&&thumbnail))return;boolean onlyAudio=mp3.isChecked();dialog.dismiss();confirmed.accept(onlyAudio);});
         if(youtubeId!=null)loadThumbnail();
         try{
             DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory().setUserAgent(agent)
@@ -74,6 +86,7 @@ final class MediaPreview {
                     if(closed)return;frame=true;failed=false;poster.setVisibility(View.GONE);playerView.setVisibility(View.VISIBLE);
                     String duration=player.getDuration()>0?String.format(Locale.ROOT," · %.1f s",player.getDuration()/1000.0):"";
                     status.setText("Imagine din sursa selectată"+duration+". Apasă Play pentru a verifica redarea (fără sunet).");
+                    if(estimatedSize<=0&&bitrate>0&&player.getDuration()>0)estimate.setText("Dimensiune aproximativă: "+sizeLabel((long)(bitrate*(player.getDuration()/1000.0)/8)));
                     start.setEnabled(true);
                 }
                 @Override public void onPlayerError(PlaybackException error){
@@ -95,6 +108,7 @@ final class MediaPreview {
             handler.postDelayed(()->{if(!closed&&!frame&&!failed)failure("Preview: timpul de încărcare a expirat. Reîncarcă pagina sau alege altă sursă.");},22000);
         }catch(Exception|LinkageError e){failure("Playerul de previzualizare nu a putut fi pornit.");}
     }
+    private static String sizeLabel(long n){return String.format(Locale.ROOT,"%.1f MB",n/1048576.0);}
     private void failure(String message){failure(message,0);}
     private void failure(String message,int httpCode){
         if(closed||failed)return;failed=true;frame=false;

@@ -2,7 +2,7 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs']
+    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs']
   workflow_dispatch:
 permissions:
   contents: write
@@ -25,6 +25,16 @@ jobs:
         run: bash tools/fetch-youtube-engine.sh
       - name: Fetch pinned browser filter lists
         run: python3 tools/fetch-ad-filters.py
+      - name: Fetch pinned MP3 encoder
+        run: bash tools/fetch-shine.sh
+      - name: Install native build tools
+        run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Verify native MP3 encoding
+        run: |
+          SHINE=app/src/main/cpp/shine/src/lib
+          cc -O2 -fsigned-char -fwrapv -DSHINE_NO_ENVIRONMENT -I "$SHINE" "$SHINE"/*.c tools/test-shine.c -lm -o "$RUNNER_TEMP/test-shine"
+          "$RUNNER_TEMP/test-shine" "$RUNNER_TEMP/shiva-smoke.mp3"
+          ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 "$RUNNER_TEMP/shiva-smoke.mp3" | grep -Fx mp3
       - name: Validate media observation script
         run: |
           node --check app/src/main/assets/media_observation.js
@@ -32,7 +42,7 @@ jobs:
           node tools/test-manifest-observation.cjs
           node tools/test-media-observation.cjs
       - name: Test and compile
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
+        run: gradle --no-daemon :app:testDebugUnitTest --stacktrace
       - name: Build privately signed APK
         id: stable
         env:

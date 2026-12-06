@@ -44,7 +44,7 @@ final class ReverseSearchPanel extends LinearLayout {
     }
     ReverseSearchPanel(Activity a,Consumer<String> openBrowser){
         super(a);this.a=a;this.openBrowser=openBrowser;secrets=new SearchSecrets(a);quotaPause=new SearchQuotaPause(a);
-        setOrientation(VERTICAL);setBackgroundColor(BG);
+        setOrientation(VERTICAL);setBackgroundColor(ThemePrefs.color(getContext(),BG));
         ScrollView scroll=new ScrollView(a);scroll.setFillViewport(true);addView(scroll,new LayoutParams(-1,-1));
         LinearLayout form=new LinearLayout(a);form.setOrientation(VERTICAL);form.setPadding(dp(12),dp(10),dp(12),dp(12));scroll.addView(form);
         LinearLayout header=new LinearLayout(a);header.setGravity(Gravity.CENTER_VERTICAL);form.addView(header,new LayoutParams(-1,dp(42)));

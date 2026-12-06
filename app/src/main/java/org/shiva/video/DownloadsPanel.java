@@ -32,11 +32,12 @@ final class DownloadsPanel extends LinearLayout {
     };
     DownloadsPanel(Activity a){
         super(a);this.a=a;manager=(DownloadManager)a.getSystemService(Context.DOWNLOAD_SERVICE);journal=new DiagnosticJournal(a);streams=StreamDownloads.get(a);
-        setOrientation(VERTICAL);setBackgroundColor(BG);setPadding(dp(12),dp(10),dp(12),dp(8));
+        setOrientation(VERTICAL);setBackgroundColor(ThemePrefs.color(getContext(),BG));setPadding(dp(12),dp(10),dp(12),dp(8));
         LinearLayout header=new LinearLayout(a);header.setGravity(Gravity.CENTER_VERTICAL);addView(header);
         TextView title=label("Descărcări",19,LIGHT);title.setTypeface(null,Typeface.BOLD);header.addView(title,new LayoutParams(0,-2,1));
         ImageButton errorLog=UiIcons.button(a,R.drawable.ic_report,"Diagnostic / Error log",PANEL);header.addView(errorLog,new LayoutParams(dp(44),dp(42)));
         errorLog.setOnClickListener(v->showLog("Error log",journal.report()));
+        Button gallery=btn("Galerie");header.addView(gallery,new LayoutParams(dp(82),dp(42)));gallery.setOnClickListener(v->a.startActivity(new Intent(a,GalleryActivity.class)));
         summary=label("Se încarcă…",12,MUTED);summary.setPadding(0,dp(6),0,dp(10));addView(summary);
         scroll=new ScrollView(a);scroll.setFillViewport(true);addView(scroll,new LayoutParams(-1,0,1));
         list=new LinearLayout(a);list.setOrientation(VERTICAL);scroll.addView(list,new ScrollView.LayoutParams(-1,-2));
@@ -46,7 +47,7 @@ final class DownloadsPanel extends LinearLayout {
     void close(){stop();closed=true;worker.shutdownNow();}
     private int dp(float x){return Math.round(x*getResources().getDisplayMetrics().density);}
     private TextView label(String t,int size,int color){TextView v=new TextView(a);v.setText(t);v.setTextSize(size);v.setTextColor(color);return v;}
-    private GradientDrawable rounded(int c){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(12));return d;}
+    private GradientDrawable rounded(int c){GradientDrawable d=new GradientDrawable();d.setColor(ThemePrefs.color(getContext(),c));d.setCornerRadius(dp(12));return d;}
     private Button btn(String t){
         Button b=new Button(a);b.setText(t);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setTextSize(12);b.setMinWidth(0);b.setPadding(dp(10),0,dp(10),0);b.setBackground(UiIcons.background(a,BLUE,10));return b;
     }
@@ -107,12 +108,18 @@ final class DownloadsPanel extends LinearLayout {
             else{p.setMax(j.total);p.setProgress(j.done);}
             row.addView(p,new LayoutParams(-1,dp(8)));
             if(j.total>0)row.addView(label(j.progressUnit.equals("%")?j.done+"%":j.done+" / "+j.total+" segmente",12,MUTED));
+            LinearLayout actions=new LinearLayout(a);row.addView(actions);
+            if(j.pauseAllowed&&!j.state.equals("Se asamblează")&&!j.state.equals("Se convertește")){
+                Button pause=btn(j.paused?"Reia":"Pauză");actions.addView(pause,new LayoutParams(0,dp(40),1));pause.setOnClickListener(v->{streams.pause(j);previous="";refresh();});
+            }
+            Button stop=btn("Anulează");actions.addView(stop,new LayoutParams(0,dp(40),1));stop.setOnClickListener(v->new AlertDialog.Builder(a).setTitle("Anulezi transferul?").setPositiveButton("Anulează",(d,w)->{streams.cancel(j);previous="";refresh();}).setNegativeButton("Continuă",null).show());
         }else{
-            Button action=btn(j.state.equals("Finalizat")?"Deschide video":"Detalii eroare");UiIcons.withIcon(action,j.state.equals("Finalizat")?R.drawable.ic_external:R.drawable.ic_report);
+            if(j.state.equals("Finalizat")&&!j.error.isEmpty())row.addView(label(j.error,12,MUTED));
+            Button action=btn(j.state.equals("Finalizat")?"Deschide fișier":"Detalii eroare");UiIcons.withIcon(action,j.state.equals("Finalizat")?R.drawable.ic_external:R.drawable.ic_report);
             LayoutParams bp=new LayoutParams(-1,dp(40));bp.topMargin=dp(8);row.addView(action,bp);
             action.setOnClickListener(v->{
                 if(!j.state.equals("Finalizat")){showLog("Eroare flux",j.error);return;}
-                try{a.startActivity(Intent.createChooser(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(j.uri),j.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"Deschide video"));}
+                try{LocalPlayerActivity.open(a,Uri.parse(j.uri),j.title,j.mime);}
                 catch(Exception e){Toast.makeText(a,"Fișier indisponibil sau player incompatibil.",Toast.LENGTH_LONG).show();}
             });
         }
@@ -174,8 +181,7 @@ final class DownloadsPanel extends LinearLayout {
             if(uri==null)throw new IllegalStateException();
             String mime=manager.getMimeTypeForDownloadedFile(id);
             if(mime==null||(!mime.startsWith("video/")&&!mime.startsWith("image/")))mime=image?"image/*":"video/*";
-            Intent i=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            a.startActivity(Intent.createChooser(i,image?"Deschide imagine":"Deschide video"));
+            LocalPlayerActivity.open(a,uri,"Fișier descărcat",mime);
         }catch(Exception e){Toast.makeText(a,"Fișierul nu mai este disponibil sau nu există un player compatibil.",Toast.LENGTH_LONG).show();}
     }
 }

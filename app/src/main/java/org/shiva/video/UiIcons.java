@@ -14,7 +14,7 @@ final class UiIcons {
     private UiIcons(){}
     static int dp(Context c,float n){return Math.round(n*c.getResources().getDisplayMetrics().density);}
     static Drawable background(Context c,int color,int radius){
-        GradientDrawable bg=new GradientDrawable();bg.setColor(color);bg.setCornerRadius(dp(c,radius));
+        GradientDrawable bg=new GradientDrawable();bg.setColor(ThemePrefs.color(c,color));bg.setCornerRadius(dp(c,radius));
         return new RippleDrawable(ColorStateList.valueOf(0x33ffffff),bg,null);
     }
     static ImageButton button(Context c,int drawable,String label,int color){
