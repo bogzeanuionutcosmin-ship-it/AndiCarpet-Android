@@ -22,6 +22,15 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: "platform-tools platforms;android-37.2 build-tools;37.0.0 emulator system-images;android-35;google_apis;x86_64"
+      - name: Install Linux emulator runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpulse0 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6
+          emulator_bin="$ANDROID_HOME/emulator/emulator"
+          test -x "$emulator_bin"
+          missing="$(ldd "$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64" | grep 'not found' || true)"
+          if [[ -n "$missing" ]]; then printf '%s\n' "$missing"; exit 1; fi
+          "$emulator_bin" -version
       - name: Validate fixture extension
         run: |
           node --check experiments/geckoview/app/src/main/assets/probe/observe.js
