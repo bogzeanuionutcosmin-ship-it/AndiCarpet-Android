@@ -19,6 +19,12 @@ class UI(unittest.TestCase):
         self.assertEqual(module.target(tree, ('download',)), (30, 50))
         self.assertIsNone(module.target(tree, ('another file',)))
 
+    def test_continue_is_only_first_run_terms(self):
+        tree = ET.fromstring('<hierarchy><node text="Continue" bounds="[0,0][100,100]"/></hierarchy>')
+        self.assertIsNone(module.onboarding_point(tree))
+        ET.SubElement(tree, 'node', {'package': module.PACKAGE, 'content-desc': 'By continuing, you agree to the Firefox Terms of Use.'})
+        self.assertEqual(module.onboarding_point(tree), (50, 50))
+
     def test_empty_bounds(self):
         tree = ET.fromstring('<hierarchy><node text="Skip" bounds="[0,0][0,0]"/></hierarchy>')
         self.assertIsNone(module.target(tree, ('Skip',)))

@@ -1,0 +1,49 @@
+name: SHIVA standalone browser source build (internal)
+on:
+  push:
+    branches: [main]
+    paths: ['experiments/fenix-source/**', '.github/workflows/fenix-source-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate isolated source patch and build script
+        run: |
+          python3 experiments/fenix-source/test-patch-source.py
+          bash -n experiments/fenix-source/build.sh
+      - name: Reserve space on disposable hosted runner
+        run: |
+          df -h "$RUNNER_TEMP"
+          # These preinstalled SDKs are irrelevant to Android artifact mode.
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell /usr/local/lib/android/sdk/ndk
+          df -h "$RUNNER_TEMP"
+      - name: Compile independent Fenix debug browser from pinned source
+        timeout-minutes: 65
+        run: bash experiments/fenix-source/build.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 emulator system-images;android-35;google_apis;x86_64"
+      - name: Install Linux emulator runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6 ffmpeg
+      - name: Test native session and downloads using the new package
+        timeout-minutes: 18
+        run: |
+          export SHIVA_FENIX_PROBE_PACKAGE=org.shiva.video.browserprobe
+          export SHIVA_FENIX_PROBE_APK="$RUNNER_TEMP/shiva-browser-lab.apk"
+          bash experiments/fenix-runtime/run-android.sh

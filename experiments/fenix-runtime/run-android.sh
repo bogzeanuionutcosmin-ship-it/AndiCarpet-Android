@@ -9,6 +9,11 @@ export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
 export ANDROID_SERIAL=emulator-5554
 mkdir -p "$ANDROID_AVD_HOME"
 work="$RUNNER_TEMP/fenix-runtime"
+package="${SHIVA_FENIX_PROBE_PACKAGE:-org.mozilla.firefox}"
+case "$package" in
+  org.mozilla.firefox|org.shiva.video.browserprobe) ;;
+  *) echo "Unsupported disposable test browser"; exit 1 ;;
+esac
 mkdir -p "$work"
 emulator_bin="$ANDROID_HOME/emulator/emulator"
 echo no | timeout --kill-after=5s 60s avdmanager create avd --force --name shiva-fenix --path "$ANDROID_AVD_HOME/shiva-fenix.avd" --package 'system-images;android-35;google_apis;x86_64'
@@ -40,14 +45,20 @@ adb shell input keyevent 82
 # and record its digest/certificate. No re-signing or release from this job.
 version=161.0
 url="https://archive.mozilla.org/pub/fenix/releases/$version/android/fenix-$version-android-x86_64/fenix-$version.multi.android-x86_64.apk"
-curl --fail --silent --show-error --retry 3 --max-time 240 --proto '=https' "$url" -o "$work/firefox.apk"
+if [[ -n "${SHIVA_FENIX_PROBE_APK:-}" ]]; then
+  test "$package" = org.shiva.video.browserprobe
+  cp "$SHIVA_FENIX_PROBE_APK" "$work/firefox.apk"
+else
+  test "$package" = org.mozilla.firefox
+  curl --fail --silent --show-error --retry 3 --max-time 240 --proto '=https' "$url" -o "$work/firefox.apk"
+fi
 sha256sum "$work/firefox.apk"
 "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$work/firefox.apk"
 "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$work/firefox.apk" > "$work/badging.txt"
-grep -m1 "package: name='org.mozilla.firefox'" "$work/badging.txt"
+grep -m1 "package: name='$package'" "$work/badging.txt"
 timeout --kill-after=5s 180s adb install "$work/firefox.apk"
 # Empty fixture-only emulator profile. No actual user accounts or cookies.
-adb shell pm clear org.mozilla.firefox | grep -Fx Success
+adb shell pm clear "$package" | grep -Fx Success
 bash experiments/firefox-addon/generate-fixture.sh "$work/media"
 : > "$work/events.jsonl"
 node experiments/fenix-runtime/fixture.cjs "$work/media" "$work/events.jsonl" > "$work/fixture.log" 2>&1 &
@@ -58,4 +69,4 @@ for _ in {1..20}; do
 done
 grep -Fq 'Fenix fixture ready' "$work/fixture.log"
 adb reverse tcp:18080 tcp:18080
-python3 experiments/fenix-runtime/android-test.py "$work/events.jsonl" "$work/media/video-2160.mp4" "$work"
+SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-runtime/android-test.py "$work/events.jsonl" "$work/media/video-2160.mp4" "$work"

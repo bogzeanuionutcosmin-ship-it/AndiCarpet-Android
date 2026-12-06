@@ -3,13 +3,16 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-PACKAGE = 'org.mozilla.firefox'
+PACKAGE = os.environ.get('SHIVA_FENIX_PROBE_PACKAGE', 'org.mozilla.firefox')
+if PACKAGE not in ('org.mozilla.firefox', 'org.shiva.video.browserprobe'):
+    raise ValueError('Only the two disposable emulator browser packages are allowed')
 BASE = 'http://127.0.0.1:18080'
 FILE = 'shiva-fenix-fixture-2160.mp4'
 
@@ -39,6 +42,18 @@ def target(tree, names):
     return None
 
 
+def onboarding_point(tree):
+    point = target(tree, ('Skip', 'Not now', 'Start browsing', 'Skip for now', 'Maybe later', 'No thanks', 'Get started'))
+    if point:
+        return point
+    # The stock release displays its terms on the first-run onboarding screen.
+    # Advance only this known onboarding step on an empty CI test profile.
+    if any('Terms of Use' in (node.get('content-desc', '') + node.get('text', ''))
+           and node.get('package') == PACKAGE for node in tree.iter('node')):
+        return target(tree, ('Continue',))
+    return None
+
+
 def tap(point):
     adb('shell', 'input', 'tap', str(point[0]), str(point[1]))
 
@@ -62,11 +77,15 @@ def wait_label(names, *, onboarding=False, press=False, timeout=90):
             return
         if onboarding:
             # Only these explicit skip / finish choices on the fresh CI emulator.
-            point = target(tree, ('Skip', 'Not now', 'Start browsing', 'Skip for now', 'Maybe later', 'No thanks'))
+            point = onboarding_point(tree)
             if point:
                 tap(point)
                 time.sleep(1)
                 continue
+            # Some first-run builds discard the initial VIEW intent when onboarding finishes.
+            if target(tree, ('Search or enter address', 'Search or enter URL', 'Search or enter a URL')):
+                navigate('/watch')
+                time.sleep(2)
         time.sleep(1)
     raise AssertionError('Visible fixture controls not found: ' + ', '.join(names))
 
@@ -121,7 +140,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     try:
         navigate('/watch')
-        wait_label(('Start fixture session',), onboarding=True, press=True, timeout=150)
+        wait_label(('Start fixture session',), onboarding=True, press=True, timeout=210)
         wait_label(('Fixture session active',))
         await_event(args.event_file, '/watch', True)
         assert len([e for e in events(args.event_file) if e['route'] == '/login']) == 1
