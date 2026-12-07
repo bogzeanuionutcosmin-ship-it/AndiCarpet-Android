@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Verify the candidate against the actual APK offered by the stable update feed.
+set -euo pipefail
+
+candidate="${1:?candidate APK required}"
+version="${2:?candidate Android version code required}"
+previous="${3:?output path for previous stable APK required}"
+owner_repo='bogzeanuionutcosmin-ship-it/AndiCarpet-Android'
+package='org.shiva.video'
+apk_name='SHIVA-Video-Downloader.apk'
+asset_base="https://github.com/$owner_repo/releases/download/"
+build_tools="${ANDROID_HOME:?Android SDK required}/build-tools/35.0.0"
+
+[[ "$version" =~ ^[1-9][0-9]{0,8}$ ]]
+releases="$(gh api --paginate "repos/$owner_repo/releases?per_page=100")"
+baseline="$(jq -esc --arg asset "$apk_name" --arg base "$asset_base" '
+    [ .[][] | select(.draft == false and .prerelease == false)
+      | .tag_name as $tag | select($tag | test("^shiva-stable-[1-9][0-9]{0,8}$"))
+      | .assets[] | select(.name == $asset and .browser_download_url == ($base + $tag + "/" + $asset))
+      | {tag: $tag, version: ($tag | ltrimstr("shiva-stable-") | tonumber), url: .browser_download_url, digest}
+    ] | max_by(.version) // error("No previous stable APK in update feed")
+' <<< "$releases")"
+prev_version="$(jq -er '.version' <<< "$baseline")"
+tag="$(jq -er '.tag' <<< "$baseline")"
+url="$(jq -er '.url' <<< "$baseline")"
+digest="$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$")) | ltrimstr("sha256:")' <<< "$baseline")"
+((version > prev_version)) || { echo "Android version code must increase beyond $prev_version"; exit 1; }
+
+curl --fail --silent --show-error --location --retry 2 --max-time 240 \
+    --proto '=https' --proto-redir '=https' "$url" -o "$previous"
+printf '%s  %s\n' "$digest" "$previous" | sha256sum --strict -c -
+
+signer() {
+    local report
+    report="$("$build_tools/apksigner" verify --verbose --print-certs "$1")" || return
+    sed -nE 's/^Signer #[[:digit:]]+ certificate SHA-256 digest: ([[:xdigit:]]{64})$/\1/p' <<< "$report"
+}
+
+assert_identity() {
+    local report
+    report="$("$build_tools/aapt" dump badging "$1")" || return
+    grep -F "package: name='$package' versionCode='$2' " <<< "$report" >/dev/null
+}
+
+assert_identity "$previous" "$prev_version"
+assert_identity "$candidate" "$version"
+previous_signer="$(signer "$previous")"
+candidate_signer="$(signer "$candidate")"
+[[ "$previous_signer" =~ ^[[:xdigit:]]{64}$ && "$previous_signer" == "$candidate_signer" ]] || {
+    echo 'Stable signing certificate differs from the installed update baseline.'
+    exit 1
+}
+badging="$("$build_tools/aapt" dump badging "$candidate")"
+if grep -Fx 'application-debuggable' <<< "$badging"; then
+    echo 'Stable APK is debuggable.'
+    exit 1
+fi
+unzip -Z1 "$candidate" | grep -Fx 'lib/arm64-v8a/libshiva_mp3.so' >/dev/null
+sha256sum "$candidate" > SHA256SUMS
+printf 'tag=%s\napk=%s\n' "$tag" "$previous" >> "${GITHUB_OUTPUT:?GitHub Actions output required}"

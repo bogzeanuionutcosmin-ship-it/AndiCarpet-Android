@@ -63,3 +63,27 @@ timeout --kill-after=5s 30s adb -s emulator-5554 shell pm clear org.shiva.video.
 run_test testRecordFailedDownloadSource
 timeout --kill-after=5s 30s adb -s emulator-5554 shell am force-stop org.shiva.video.debug
 run_test testRetryAfterProcessRestart
+
+# Opt-in stable publication: exercise the exact release APK with the installed stable app.
+if [[ -n "${SHIVA_BASELINE_APK:-}" ]]; then
+  package=org.shiva.video
+  stable_adb() { timeout --kill-after=5s 180s adb -s emulator-5554 "$@"; }
+  launch_stable() {
+    local result
+    result="$(stable_adb shell am start -W -n "$package/.MainActivity")"
+    grep -Eq '^Status: ok[[:space:]]*$' <<< "$result"
+    stable_adb shell pidof "$package" >/dev/null
+  }
+  install_time() {
+    stable_adb shell dumpsys package "$package" | awk -F= '/firstInstallTime=/ && !seen++ { print $2 }'
+  }
+  stable_adb install "$SHIVA_BASELINE_APK"
+  launch_stable
+  first_installed="$(install_time)"
+  test -n "$first_installed"
+  sha256sum --strict -c SHA256SUMS
+  stable_adb install -r SHIVA-Video-Downloader.apk
+  test "$(install_time)" = "$first_installed"
+  launch_stable
+  echo 'PASS: signed release installed over the previous stable APK and launched'
+fi

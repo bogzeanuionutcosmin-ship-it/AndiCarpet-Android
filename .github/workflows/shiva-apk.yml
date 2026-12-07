@@ -2,7 +2,7 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-landscape-video.cjs', 'tools/test-page-translation.cjs', 'tools/test-shiva-android-runtime.sh']
+    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-landscape-video.cjs', 'tools/test-page-translation.cjs', 'tools/test-shiva-android-runtime.sh', 'tools/verify-shiva-release.sh']
   workflow_dispatch:
     inputs:
       publish:
@@ -61,20 +61,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6
-      - name: Validate SHIVA runtime before publishing
-        timeout-minutes: 18
-        run: bash tools/test-shiva-android-runtime.sh
       - name: Build privately signed APK
         if: github.event_name == 'workflow_dispatch' && inputs.publish
-        id: stable
         env:
           SHIVA_SIGNING_MASTER: ${{ secrets.SHIVA_SIGNING_MASTER }}
         run: |
           set -euo pipefail
           if [ -z "$SHIVA_SIGNING_MASTER" ]; then
-            echo "Signing setup required. No APK published." >> "$GITHUB_STEP_SUMMARY"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "SHIVA_SIGNING_MASTER is required for a stable update."
+            exit 1
           fi
           if [ "${#SHIVA_SIGNING_MASTER}" -lt 32 ] || [[ "$SHIVA_SIGNING_MASTER" == *$'\n'* ]] || [[ "$SHIVA_SIGNING_MASTER" == *$'\r'* ]]; then
             echo "A single-line, randomly generated secret of at least 32 characters is required."
@@ -84,30 +79,34 @@ jobs:
           export SHIVA_KEY_FILE="$RUNNER_TEMP/shiva-release.p12"
           trap 'rm -f "$SHIVA_KEY_FILE"' EXIT
           ENCRYPTED=signing/shiva-release.p12.enc
-          if [ -f "$ENCRYPTED" ]; then
-            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -pass env:SHIVA_SIGNING_MASTER -in "$ENCRYPTED" -out "$SHIVA_KEY_FILE"
-          else
-            # The first build creates a dedicated private key. Only encrypted ciphertext is committed.
-            git fetch origin main
-            test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
-            keytool -genkeypair -storetype PKCS12 -keystore "$SHIVA_KEY_FILE" -storepass:env SHIVA_SIGNING_MASTER -keypass:env SHIVA_SIGNING_MASTER -alias shiva -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=SHIVA Video Downloader"
-            mkdir -p signing
-            openssl enc -e -aes-256-cbc -salt -pbkdf2 -iter 600000 -md sha256 -pass env:SHIVA_SIGNING_MASTER -in "$SHIVA_KEY_FILE" -out "$ENCRYPTED"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add "$ENCRYPTED"
-            git commit -m "Save encrypted SHIVA signing key"
-            git push origin HEAD:main
-          fi
+          test -s "$ENCRYPTED"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -pass env:SHIVA_SIGNING_MASTER -in "$ENCRYPTED" -out "$SHIVA_KEY_FILE"
           gradle --no-daemon :app:assembleRelease --stacktrace
           cp app/build/outputs/apk/release/app-release.apk SHIVA-Video-Downloader.apk
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
-          "$APKSIGNER" verify --verbose --print-certs SHIVA-Video-Downloader.apk
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-      - name: Publish SHIVA release
-        if: steps.stable.outputs.ready == 'true'
+      - name: Verify install identity against the previous stable APK
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        id: baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           VERSION=$((1000 + GITHUB_RUN_NUMBER))
-          gh release create "shiva-stable-$VERSION" SHIVA-Video-Downloader.apk --target "$(git rev-parse HEAD)" --latest=false --title "SHIVA Video Downloader • $VERSION" --notes "Privately signed APK. Updates via the browser and Android installer. No permission to install packages requested by SHIVA."
+          bash tools/verify-shiva-release.sh SHIVA-Video-Downloader.apk "$VERSION" "$RUNNER_TEMP/previous-shiva.apk"
+      - name: Validate SHIVA runtime before publishing
+        timeout-minutes: 24
+        env:
+          SHIVA_BASELINE_APK: ${{ steps.baseline.outputs.apk }}
+        run: bash tools/test-shiva-android-runtime.sh
+      - name: Publish SHIVA release
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_TAG: ${{ steps.baseline.outputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION=$((1000 + GITHUB_RUN_NUMBER))
+          sha256sum --strict -c SHA256SUMS
+          gh release create "shiva-stable-$VERSION" SHIVA-Video-Downloader.apk SHA256SUMS \
+            --target "$GITHUB_SHA" --latest=false --title "SHIVA Video Downloader • $VERSION" \
+            --generate-notes --notes-start-tag "$PREVIOUS_TAG" \
+            --notes "APK release: verified signature, ARM64 MP3 library, Android installation over $PREVIOUS_TAG, release launch and SHA-256."
