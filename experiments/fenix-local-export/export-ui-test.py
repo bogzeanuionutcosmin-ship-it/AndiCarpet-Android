@@ -77,7 +77,7 @@ try:
     runtime.await_download(original_hash,work)
     runtime.navigate('/watch');runtime.wait_label(('Fixture session active',),timeout=50)
     runtime.wait_label(('Open menu','Menu','More options','Open menu button'),press=True,timeout=40)
-    runtime.scroll_to_label(('Galerie SHIVA',),timeout=50)
+    runtime.scroll_to_label(('Galerie SHIVA',), in_browser_menu=True,timeout=50)
     # This file came from Gecko's native download service, not a seeded catalog.
     runtime.scroll_to_label((name,),timeout=60)
     runtime.wait_label(('Editează',),press=True,timeout=40)

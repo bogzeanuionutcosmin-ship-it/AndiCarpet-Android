@@ -20,7 +20,7 @@ name = 'shiva-retry-2160.mp4'
 
 def downloads():
     runtime.wait_label(('Open menu', 'Menu', 'More options', 'Open menu button'), press=True, timeout=40)
-    runtime.scroll_to_label(('Downloads',), timeout=40)
+    runtime.scroll_to_label(('Downloads',), in_browser_menu=True, timeout=40)
 
 try:
     runtime.navigate('/retry-page')

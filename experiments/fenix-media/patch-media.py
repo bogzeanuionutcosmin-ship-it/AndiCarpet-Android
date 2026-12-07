@@ -22,6 +22,20 @@ MENU_NEW = '''        if (accessPoint == MenuAccessPoint.Browser && onShivaMedia
         }
 
 ''' + MENU
+DRAG = '                            skipCollapsed = true\n'
+DRAG_NEW = DRAG + '                            isDraggable = args.accesspoint != MenuAccessPoint.Browser\n'
+SHEET_CALL = '            MenuDialogBottomSheet(\n'
+SHEET_CALL_NEW = SHEET_CALL + '                allowSheetDrag = args.accesspoint != MenuAccessPoint.Browser,\n'
+SHEET_DOC = ' * @param content The children composable to be laid out.\n'
+SHEET_PARAM = '    content: @Composable () -> Unit,\n'
+SHEET_MODIFIER = '                    .nestedScroll(rememberNestedScrollInteropConnection())'
+SHEET_MODIFIER_NEW = '''                    .then(
+                        if (allowSheetDrag) {
+                            Modifier.nestedScroll(rememberNestedScrollInteropConnection())
+                        } else {
+                            Modifier
+                        },
+                    )'''
 CALL = '                            MainMenu(\n                                accessPoint = args.accesspoint,\n'
 CALL_NEW = CALL + '''                                onShivaMediaClick = if (
                                     args.accesspoint == MenuAccessPoint.Browser && selectedTab != null && !selectedTab.content.private &&
@@ -52,9 +66,18 @@ def patch(root):
     application = fenix / 'FenixApplication.kt'
     menu = fenix / 'components/menu/compose/MainMenu.kt'
     dialog = fenix / 'components/menu/MenuDialogFragment.kt'
+    sheet = fenix / 'components/menu/compose/MenuDialogBottomSheet.kt'
+    dialog_text = replace(dialog.read_text(), CALL, CALL_NEW)
+    dialog_text = replace(dialog_text, DRAG, DRAG_NEW)
+    dialog_text = replace(dialog_text, SHEET_CALL, SHEET_CALL_NEW)
+    sheet_text = replace(sheet.read_text(), SHEET_DOC,
+                         ' * @param allowSheetDrag Whether gestures may reach the containing dialog.\n' + SHEET_DOC)
+    sheet_text = replace(sheet_text, SHEET_PARAM, '    allowSheetDrag: Boolean = true,\n' + SHEET_PARAM)
+    sheet_text = replace(sheet_text, SHEET_MODIFIER, SHEET_MODIFIER_NEW)
     updates = [(application, replace(application.read_text(), APP, APP_NEW)),
                (menu, replace(replace(menu.read_text(), PARAM, PARAM_NEW), MENU, MENU_NEW)),
-               (dialog, replace(dialog.read_text(), CALL, CALL_NEW))]
+               (dialog, dialog_text),
+               (sheet, sheet_text)]
     copies = [(LOCAL / 'ShivaMediaBridge.kt', java / 'org/shiva/video/ShivaMediaBridge.kt')]
     copies += [(p, app / 'assets/shiva-media' / p.name) for p in (LOCAL / 'extension').iterdir() if p.is_file()]
     if any(dst.exists() for _,dst in copies): raise ValueError('Media integration already exists')

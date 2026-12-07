@@ -10,13 +10,20 @@ class PatchTest(unittest.TestCase):
         (fenix/'components/menu/compose').mkdir(parents=True)
         (fenix/'FenixApplication.kt').write_text(m.APP)
         (fenix/'components/menu/compose/MainMenu.kt').write_text(m.PARAM+'\n'+m.MENU)
-        (fenix/'components/menu/MenuDialogFragment.kt').write_text(m.CALL)
+        (fenix/'components/menu/MenuDialogFragment.kt').write_text(m.DRAG + m.SHEET_CALL + m.CALL)
+        (fenix/'components/menu/compose/MenuDialogBottomSheet.kt').write_text(
+            m.SHEET_DOC + m.SHEET_PARAM + m.SHEET_MODIFIER)
         return fenix
     def test_exact_pinned_context_and_assets(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);fenix=self.fixture(root);m.patch(root)
             self.assertIn(m.APP_NEW,(fenix/'FenixApplication.kt').read_text())
-            self.assertIn(m.CALL_NEW,(fenix/'components/menu/MenuDialogFragment.kt').read_text())
+            dialog = (fenix/'components/menu/MenuDialogFragment.kt').read_text()
+            sheet = (fenix/'components/menu/compose/MenuDialogBottomSheet.kt').read_text()
+            self.assertIn(m.CALL_NEW, dialog)
+            self.assertIn(m.DRAG_NEW, dialog)
+            self.assertIn(m.SHEET_CALL_NEW, dialog)
+            self.assertIn(m.SHEET_MODIFIER_NEW, sheet)
             self.assertTrue((root/'mobile/android/fenix/app/src/main/assets/shiva-media/manifest.json').exists())
             with self.assertRaises(ValueError): m.patch(root)
     def test_context_mismatch_does_not_copy(self):

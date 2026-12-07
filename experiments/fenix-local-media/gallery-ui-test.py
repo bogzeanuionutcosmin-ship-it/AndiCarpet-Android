@@ -16,7 +16,7 @@ try:
     runtime.navigate('/watch')
     runtime.wait_label(('Fixture session active',), timeout=80)
     runtime.wait_label(('Open menu', 'Menu', 'More options', 'Open menu button'), press=True, timeout=40)
-    runtime.scroll_to_label(('Galerie SHIVA',), timeout=40)
+    runtime.scroll_to_label(('Galerie SHIVA',), in_browser_menu=True, timeout=40)
     runtime.wait_label(('SHIVA-local-fixture.png',), press=True, timeout=50)
     # This label is emitted only after the actual content URI was decoded.
     runtime.wait_label(('64×48',), timeout=30)

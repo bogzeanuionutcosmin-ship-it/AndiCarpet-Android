@@ -93,6 +93,41 @@ def wait_label(names, *, onboarding=False, press=False, timeout=90):
     raise AssertionError('Visible fixture controls not found: ' + ', '.join(names))
 
 
+def browser_menu(tree):
+    return tree.find(f'.//node[@resource-id="{PACKAGE}:id/design_bottom_sheet"]')
+
+
+def scroll_viewport(tree):
+    areas = []
+    for node in tree.iter('node'):
+        if node.get('scrollable') != 'true' or node.get('package') != PACKAGE:
+            continue
+        bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+        if bounds:
+            x1, y1, x2, y2 = map(int, bounds.groups())
+            if x2 > x1 and y2 - y1 >= 80:
+                areas.append((x1, y1, x2, y2, node))
+    return max(areas, key=lambda a: (a[2] - a[0]) * (a[3] - a[1]), default=None)
+
+
+def viewport_labels(container):
+    return tuple((n.get('text', ''), n.get('content-desc', ''), n.get('bounds', ''))
+                 for n in container.iter('node') if n.get('text') or n.get('content-desc'))
+
+
+def scroll_gesture(viewport, toward_start):
+    x1, y1, x2, y2, _ = viewport
+    x = (x1 + x2) // 2
+    upper = y1 + int((y2 - y1) * .28)
+    lower = y1 + int((y2 - y1) * .68)
+    start, end = (upper, lower) if toward_start else (lower, upper)
+    return x, start, x, end
+
+
+def swipe(gesture):
+    adb('shell', 'input', 'swipe', *(str(value) for value in gesture), '650')
+
+
 class ScrollSearch:
     """Search the real scroll viewport, including content above an initial offset."""
     def __init__(self):
@@ -101,23 +136,11 @@ class ScrollSearch:
         self.stalled = 0
 
     def step(self, tree):
-        areas = []
-        for node in tree.iter('node'):
-            if node.get('scrollable') != 'true' or node.get('package') != PACKAGE:
-                continue
-            bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
-            if bounds:
-                x1,y1,x2,y2 = map(int,bounds.groups())
-                if x2>x1 and y2-y1>=80:
-                    areas.append((x1,y1,x2,y2,node))
-        if not areas:
+        viewport = scroll_viewport(tree)
+        if viewport is None:
             return None
-        x1,y1,x2,y2,container = max(areas,key=lambda a:(a[2]-a[0])*(a[3]-a[1]))
-        # Compare actual visible label positions, not just the set of text:
-        # the same labels may remain visible during a partial scroll.
-        fingerprint = tuple((n.get('text',''),n.get('content-desc',''),n.get('bounds',''))
-                            for n in container.iter('node')
-                            if n.get('text') or n.get('content-desc'))
+        # The same labels can stay visible during a partial scroll.
+        fingerprint = viewport_labels(viewport[-1])
         if fingerprint == self.last:
             self.stalled += 1
         else:
@@ -126,33 +149,55 @@ class ScrollSearch:
         if self.stalled >= 2:
             self.toward_start = not self.toward_start
             self.stalled = 0
-        x = (x1+x2)//2
-        upper = y1+int((y2-y1)*.28)
-        lower = y1+int((y2-y1)*.68)
-        # A downward finger gesture reveals earlier menu rows. Small gestures
-        # prevent skipping an entire short row on the compact 320x640 device.
-        start,end = (upper,lower) if self.toward_start else (lower,upper)
-        return x,start,x,end
+        return scroll_gesture(viewport, self.toward_start)
 
 
-def scroll_to_label(names, *, timeout=40):
+def assert_browser_menu_scrolls():
+    """Exercise both directions on the compact emulator and require the menu to stay open."""
+    wait_label(('Close menu',), timeout=15)
+    menu = browser_menu(screen())
+    assert menu is not None, 'Browser bottom sheet has not opened'
+    viewport = scroll_viewport(menu)
+    assert viewport is not None, 'Browser menu content has no scrollable viewport'
+    moved = False
+    for toward_start in (True, False):
+        before = viewport_labels(viewport[-1])
+        swipe(scroll_gesture(viewport, toward_start))
+        menu = browser_menu(screen())
+        assert menu is not None, 'Browser bottom sheet closed after scrolling'
+        viewport = scroll_viewport(menu)
+        assert viewport is not None, 'Browser menu lost its scrollable viewport after scrolling'
+        moved |= viewport_labels(viewport[-1]) != before
+    assert moved, 'Neither gesture scrolled the browser menu content'
+
+
+def scroll_to_label(names, *, in_browser_menu=False, timeout=40):
     """Select an exact visible label, searching in both scroll directions."""
     deadline = time.monotonic() + timeout
     search = ScrollSearch()
+    menu_opened = False
     while time.monotonic() < deadline:
         try:
             tree = screen()
+            if in_browser_menu:
+                tree = browser_menu(tree)
+                if tree is None:
+                    if menu_opened:
+                        raise AssertionError('Browser bottom sheet closed while searching for: ' + ', '.join(names))
+                    time.sleep(.5)
+                    continue
+                menu_opened = True
             point = target(tree, names)
             if point:
                 tap(point)
                 return
             gesture = search.step(tree)
             if gesture:
-                adb('shell','input','swipe',*(str(v) for v in gesture),'650')
+                swipe(gesture)
         except (ET.ParseError, subprocess.SubprocessError):
             pass
         time.sleep(.5)
-    raise AssertionError('Menu label not found after bidirectional scrolling: '+', '.join(names))
+    raise AssertionError('Menu label not found after bidirectional scrolling: ' + ', '.join(names))
 
 
 def events(path):

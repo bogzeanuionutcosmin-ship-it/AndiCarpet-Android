@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 spec = importlib.util.spec_from_file_location('fenix_test', Path(__file__).with_name('android-test.py'))
@@ -53,6 +54,24 @@ class UI(unittest.TestCase):
         tree.find('.//node[@text="Settings"]').set('bounds','[64,500][296,524]')
         self.assertEqual(search.step(tree), reverse)
         self.assertEqual(search.stalled, 0)
+    def test_browser_menu_search_stops_if_gesture_closes_it(self):
+        menu = ET.fromstring(f'''<hierarchy>
+          <node resource-id="{module.PACKAGE}:id/design_bottom_sheet">
+            <node package="{module.PACKAGE}" scrollable="true" bounds="[0,193][320,616]"/>
+          </node>
+        </hierarchy>''')
+        page = ET.fromstring(
+            '<hierarchy><node text="Downloads" bounds="[10,20][50,80]"/></hierarchy>'
+        )
+        with (patch.object(module, 'screen', side_effect=(menu, page)),
+              patch.object(module, 'swipe') as swipe,
+              patch.object(module, 'tap') as tap,
+              patch.object(module.time, 'sleep')):
+            with self.assertRaisesRegex(AssertionError, 'bottom sheet closed'):
+                module.scroll_to_label(('Downloads',), in_browser_menu=True)
+        swipe.assert_called_once()
+        tap.assert_not_called()
+
     def test_scroller_does_not_swipe_other_app_or_tiny_header(self):
         tree = ET.fromstring(f'''<hierarchy>
           <node package="other" scrollable="true" bounds="[0,0][320,640]"/>
