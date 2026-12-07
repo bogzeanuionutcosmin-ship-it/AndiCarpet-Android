@@ -330,4 +330,42 @@ public final class BrowserRuntimeTest {
             });
         }
     }
+
+    private static final String RETRY_URL="https://127.0.0.1:9/shiva-retry.mp4?signature=synthetic-retry-token";
+    private static final String RETRY_PAGE="https://shiva-runtime.invalid/retry-source";
+    private static final String RETRY_TITLE="Runtime network failure fixture";
+    @Test public void testRecordFailedDownloadSource() throws Exception {
+        android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        StreamDownloads streams=StreamDownloads.get(context);
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            AtomicBoolean queued=new AtomicBoolean(false);
+            scenario.onActivity(a->queued.set(streams.enqueueDirect(RETRY_URL,"SHIVA runtime test",MediaSelection.origin(RETRY_PAGE),
+                RETRY_TITLE,"video/mp4",false,"synthetic-tab",MediaLibrary.hash(RETRY_PAGE),RETRY_PAGE)));
+            assertTrue("Start real connection-refused transfer",queued.get());
+            StreamDownloads.Job job=streams.snapshot().stream().filter(j->RETRY_TITLE.equals(j.title)).findFirst().orElseThrow(AssertionError::new);
+            long deadline=System.currentTimeMillis()+90000;
+            while(job.active()&&System.currentTimeMillis()<deadline)Thread.sleep(250);
+            assertEquals("Eșuat",job.state);
+            assertNotNull(job.retrySource);assertEquals(RETRY_URL,job.retrySource.url);assertEquals(RETRY_PAGE,job.retrySource.page);
+            assertFalse("Persisted authenticated ciphertext",job.retryBlob.isEmpty());
+            String history=context.getSharedPreferences("stream_downloads",0).getString("history","");
+            assertTrue(history.contains(job.retryBlob));assertFalse(history.contains(RETRY_URL));assertFalse(history.contains(RETRY_PAGE));
+            try{RetrySourceVault.open("different-job",job.retryBlob);fail("Ciphertext was transplantable");}catch(Exception expected){}
+        }
+    }
+    @Test public void testRetryAfterProcessRestart() throws Exception {
+        android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        StreamDownloads streams=StreamDownloads.get(context);
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            StreamDownloads.Job old=streams.snapshot().stream().filter(j->RETRY_TITLE.equals(j.title)).findFirst().orElseThrow(AssertionError::new);
+            assertTrue(old.retryable());assertEquals(RETRY_URL,old.retrySource.url);assertEquals(RETRY_PAGE,old.retrySource.page);
+            AtomicBoolean queued=new AtomicBoolean(false);
+            scenario.onActivity(a->queued.set(streams.retry(old)));
+            assertTrue("Retry accepted after Android process restart",queued.get());
+            assertFalse(streams.snapshot().contains(old));
+            StreamDownloads.Job next=streams.snapshot().stream().filter(j->RETRY_TITLE.equals(j.title)).findFirst().orElseThrow(AssertionError::new);
+            assertNotEquals(old.id,next.id);assertEquals(RETRY_URL,next.retrySource.url);assertEquals(RETRY_PAGE,next.retrySource.page);
+            scenario.onActivity(a->{assertFalse("Repeated tap must not duplicate retry",streams.retry(old));streams.cancel(next);});
+        }
+    }
 }

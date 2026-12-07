@@ -17,8 +17,12 @@ final class StreamDownloads {
         final String id,title;
         volatile String state="În așteptare",error="",uri="",mime="video/mp4";
         volatile int done,total,httpStatus;
-        // Tab identity is in-memory only; no page URL or authentication state is persisted.
+        // Tab identity is in-memory only; source recipes are persisted as authenticated ciphertext.
         String pageId="",pageKey="";
+        volatile DownloadRetrySource retrySource;
+        String retryBlob="";
+        boolean retryable(){return "Eșuat".equals(state)&&retrySource!=null&&retrySource.canRetry(httpStatus);}
+        boolean hasSourcePage(){return retrySource!=null&&!retrySource.page.isEmpty();}
         volatile String progressUnit="segmente";
         volatile long bytes;
         volatile boolean paused,cancelled;
@@ -53,7 +57,13 @@ final class StreamDownloads {
                 JSONObject o=a.getJSONObject(i);Job j=new Job(o.getString("id"),o.getString("title"));
                 j.state=o.getString("state");j.error=o.optString("error");j.uri=o.optString("uri");j.mime=o.optString("mime","video/mp4");j.bytes=o.optLong("bytes");
                 j.sourceKey=o.optString("sourceKey");j.done=o.optInt("done");j.total=o.optInt("total");j.progressUnit=o.optString("progressUnit","segmente");
-                if(j.active()){j.state="Eșuat";j.error="Aplicația a fost închisă înainte de finalizare. Repornește descărcarea.";}
+                j.httpStatus=o.optInt("httpStatus",0);
+                if(j.active()){j.state="Eșuat";j.error="Aplicația a fost închisă înainte de finalizare. Reîncearcă descărcarea.";}
+                if(!"Finalizat".equals(j.state)){
+                    j.retryBlob=o.optString("retrySource","");
+                    if(!j.retryBlob.isEmpty())try{j.retrySource=RetrySourceVault.open(j.id,j.retryBlob);}
+                    catch(Exception unavailable){/* Keep ciphertext for a later unlocked process. */}
+                }
                 jobs.add(j);
             }
         }catch(Exception ignored){}
@@ -62,42 +72,112 @@ final class StreamDownloads {
         persist();
     }
     synchronized List<Job> snapshot(){return new ArrayList<>(jobs);}
-    private synchronized void persist(){
+    private synchronized void persist(){persist(false);}
+    private synchronized boolean persist(boolean sync){
         JSONArray a=new JSONArray();
         for(Job j:jobs)try{JSONObject o=new JSONObject();o.put("id",j.id);o.put("title",j.title);o.put("state",j.state);o.put("error",j.error);
-            o.put("uri",j.uri);o.put("mime",j.mime);o.put("bytes",j.bytes);o.put("done",j.done);o.put("total",j.total);o.put("progressUnit",j.progressUnit);o.put("sourceKey",j.sourceKey);a.put(o);}catch(JSONException ignored){}
-        history.edit().putString("history",a.toString()).apply();
+            o.put("uri",j.uri);o.put("mime",j.mime);o.put("bytes",j.bytes);o.put("done",j.done);o.put("total",j.total);o.put("progressUnit",j.progressUnit);o.put("sourceKey",j.sourceKey);
+            o.put("httpStatus",j.httpStatus);
+            if("Finalizat".equals(j.state)){j.retrySource=null;j.retryBlob="";}
+            if(!j.retryBlob.isEmpty())o.put("retrySource",j.retryBlob);
+            a.put(o);}catch(JSONException ignored){}
+        SharedPreferences.Editor editor=history.edit().putString("history",a.toString());
+        if(sync)return editor.commit();editor.apply();return true;
     }
-    private synchronized boolean submit(Job j,Runnable operation){
+    private void attachRetry(Job job,java.util.function.Supplier<DownloadRetrySource> source){
+        try{
+            DownloadRetrySource recipe=source.get();
+            job.retrySource=recipe;
+            job.retryBlob=RetrySourceVault.seal(job.id,recipe);
+        }catch(Exception unavailable){
+            // A transfer can still run if the device's Keystore is unavailable.
+            // Never fall back to writing the original URL in plaintext.
+        }
+    }
+    private synchronized boolean submit(Job j,Runnable operation){return submit(j,operation,null);}
+    private synchronized boolean submit(Job j,Runnable operation,Job replacing){
         if(executor.getQueue().remainingCapacity()==0)return false;
+        int previousIndex=replacing==null?-1:jobs.indexOf(replacing);
+        if(replacing!=null&&(previousIndex<0||replacing.active()||!"Eșuat".equals(replacing.state)))return false;
         for(Job old:jobs)if(old.active()&&!j.sourceKey.isEmpty()&&j.sourceKey.equals(old.sourceKey))return false;
         if(!TransferService.start(context))return false;
-        j.destination=MediaDestination.tree(context);jobs.add(0,j);
+        j.destination=MediaDestination.tree(context);
+        if(replacing!=null)jobs.remove(replacing);
+        jobs.add(0,j);
+        // Persist the source before the first network request, including abrupt process death.
+        if(!persist(true)){
+            jobs.remove(j);if(replacing!=null)jobs.add(previousIndex,replacing);persist();return false;
+        }
+        try{j.task=executor.submit(operation);}
+        catch(RejectedExecutionException full){
+            jobs.remove(j);if(replacing!=null)jobs.add(previousIndex,replacing);persist(true);return false;
+        }
         while(jobs.size()>500&&!jobs.get(jobs.size()-1).active())jobs.remove(jobs.size()-1);
-        persist();
-        j.task=executor.submit(operation);return true;
+        persist();return true;
     }
     synchronized boolean enqueue(StreamManifest.Variant v,String agent,String ref,boolean audioOnly,String pageId,String pageKey){
+        return enqueue(v,agent,ref,audioOnly,pageId,pageKey,"");
+    }
+    synchronized boolean enqueue(StreamManifest.Variant v,String agent,String ref,boolean audioOnly,String pageId,String pageKey,String pageUrl){
         String id=UUID.randomUUID().toString();
         Job j=new Job(id,(audioOnly?"MP3 · ":v.label+" · ")+(v.height>0?v.height+"p · ":"")+id.substring(0,8));
         j.pauseAllowed=true;j.audioOnly=audioOnly;j.sourceKey=MediaLibrary.hash(v.url+"|"+v.height+"|"+audioOnly);j.pageId=pageId;j.pageKey=pageKey;
+        attachRetry(j,()->DownloadRetrySource.stream(v,pageUrl,agent,audioOnly));
         return submit(j,()->run(j,v,agent,ref));
     }
     synchronized boolean enqueueYouTube(YouTubeFormats.Choice choice,boolean audioOnly){
+        return enqueueYouTube(choice,audioOnly,YouTubeFormats.url(choice.videoId));
+    }
+    synchronized boolean enqueueYouTube(YouTubeFormats.Choice choice,boolean audioOnly,String pageUrl){
         String id=UUID.randomUUID().toString();Job j=new Job(id,choice.title+(audioOnly?" · MP3":" · "+choice.video.height+"p · YouTube"));
         j.progressUnit="%";j.total=100;j.mime=audioOnly?"audio/mpeg":choice.ext.equals("webm")?"video/webm":"video/mp4";
         j.audioOnly=audioOnly;j.sourceKey=MediaLibrary.hash(choice.key()+"|"+audioOnly);
-        return submit(j,()->runYouTube(j,choice));
+        attachRetry(j,()->DownloadRetrySource.youtube(choice.videoId,choice.key(),pageUrl,audioOnly));
+        return submit(j,()->runYouTube(j,choice.videoId,choice.key()));
     }
     synchronized boolean enqueueDirect(String url,String agent,String ref,String title,String mime,boolean audioOnly){
-        return enqueueDirect(url,agent,ref,title,mime,audioOnly,"","");
+        return enqueueDirect(url,agent,ref,title,mime,audioOnly,"","","");
     }
     synchronized boolean enqueueDirect(String url,String agent,String ref,String title,String mime,boolean audioOnly,String pageId,String pageKey){
+        return enqueueDirect(url,agent,ref,title,mime,audioOnly,pageId,pageKey,"");
+    }
+    synchronized boolean enqueueDirect(String url,String agent,String ref,String title,String mime,boolean audioOnly,String pageId,String pageKey,String pageUrl){
         if(!BrowserSession.safeUrl(url))return false;
         String id=UUID.randomUUID().toString();Job j=new Job(id,title+(audioOnly?" · MP3":""));
         j.progressUnit="%";j.total=100;j.pauseAllowed=true;j.audioOnly=audioOnly;j.mime=mime;
         j.sourceKey=MediaLibrary.hash(url+"|"+audioOnly);j.pageId=pageId;j.pageKey=pageKey;
+        attachRetry(j,()->DownloadRetrySource.direct(url,pageUrl,agent,title,mime,audioOnly));
         return submit(j,()->runDirect(j,url,agent,ref,title,mime));
+    }
+    synchronized boolean retry(Job old){
+        if(!jobs.contains(old)||!old.retryable())return false;
+        DownloadRetrySource source=old.retrySource;
+        Job job=new Job(UUID.randomUUID().toString(),old.title);
+        job.sourceKey=old.sourceKey;job.pageId=old.pageId;job.pageKey=old.pageKey;
+        job.audioOnly=source.audioOnly;job.mime=old.mime;
+        job.pauseAllowed=!"YOUTUBE".equals(source.kind);
+        if("DIRECT".equals(source.kind)||"YOUTUBE".equals(source.kind)){job.progressUnit="%";job.total=100;}
+        attachRetry(job,()->source);
+        if(!old.retryBlob.isEmpty()&&job.retryBlob.isEmpty())return false;
+        return submit(job,()->runRetry(job,source),old);
+    }
+    private void runRetry(Job job,DownloadRetrySource source){
+        String ref=MediaSelection.origin(source.page);
+        switch(source.kind){
+            case "DIRECT":runDirect(job,source.url,source.agent,ref,source.name,source.mime);return;
+            case "HLS":run(job,source.hls(),source.agent,ref);return;
+            case "YOUTUBE":
+                runYouTube(job,YouTubeFormats.videoId(source.url),source.formatKey);return;
+            case "DASH":
+                try{
+                    job.checkpoint();job.state="Se descarcă";
+                    StreamNetwork.Manifest manifest=new StreamNetwork(source.agent,ref).manifest(source.url);
+                    StreamManifest.Variant variant=source.dash(StreamManifest.dash(manifest.url,manifest.text));
+                    run(job,variant,source.agent,ref);
+                }catch(Exception|LinkageError failure){fail(job,"DASH",source.url,failure);persist();}
+                return;
+            default:fail(job,"Fișier",null,new IOException("Sursă de reîncercare indisponibilă."));persist();
+        }
     }
     synchronized boolean enqueueExport(Uri uri,String title,String mime,long start,long end,int height,boolean audioOnly){
         if(uri==null||!"content".equals(uri.getScheme()))return false;
@@ -179,7 +259,7 @@ final class StreamDownloads {
         if(items!=null)for(File f:items)if(f.isFile())size+=f.length();
         return size;
     }
-    private void runYouTube(Job j,YouTubeFormats.Choice selected){
+    private void runYouTube(Job j,String videoId,String selectedKey){
         File dir=new File(new File(context.getCacheDir(),"stream-work"),"youtube-"+j.id);
         Uri published=null;
         try{
@@ -187,7 +267,7 @@ final class StreamDownloads {
             j.state="Se descarcă";persist();
             // Revalidate public availability and absence of protected formats before transferring.
             YouTubeFormats.Choice choice=null;
-            for(YouTubeFormats.Choice c:YouTubeEngine.resolve(context,selected.videoId))if(c.key().equals(selected.key())){choice=c;break;}
+            for(YouTubeFormats.Choice c:YouTubeEngine.resolve(context,videoId))if(c.key().equals(selectedKey)){choice=c;break;}
             if(choice==null)throw new YouTubeFormats.Failure("Rezoluția s-a schimbat. Reîncarcă pagina și alege din nou.");
             File video=new File(dir,"video."+choice.video.ext),output=video;
             if(j.audioOnly){
@@ -213,7 +293,7 @@ final class StreamDownloads {
             if(published!=null)try{context.getContentResolver().delete(published,null,null);}catch(Exception ignored){}
             if(j.cancelled){j.state="Eșuat";return;}
             j.error=j.audioOnly&&e instanceof IOException?redactError(e):e instanceof StreamManifest.Unsupported?e.getMessage():YouTubeEngine.error(e);
-            j.state="Eșuat";journal.event("YouTube",YouTubeFormats.url(selected.videoId),j.error,"Reîncarcă pagina, verifică spațiul liber și folosește un clip public pentru care ai drept de descărcare.");
+            j.state="Eșuat";journal.event("YouTube",YouTubeFormats.url(videoId),j.error,"Reîncarcă pagina, verifică spațiul liber și folosește un clip public pentru care ai drept de descărcare.");
         }finally{removeTree(dir);persist();}
     }
     private StreamManifest.Track hlsTrack(StreamNetwork network,String url) throws IOException {

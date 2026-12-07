@@ -93,6 +93,35 @@ def wait_label(names, *, onboarding=False, press=False, timeout=90):
     raise AssertionError('Visible fixture controls not found: ' + ', '.join(names))
 
 
+def scroll_to_label(names, *, timeout=40):
+    """Select a visible menu label, scrolling the real accessibility container if needed."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            tree = screen()
+            point = target(tree, names)
+            if point:
+                tap(point)
+                return
+            areas = []
+            for node in tree.iter('node'):
+                if node.get('scrollable') != 'true' or node.get('package') != PACKAGE:
+                    continue
+                bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+                if bounds:
+                    x1,y1,x2,y2 = map(int,bounds.groups())
+                    if x2>x1 and y2-y1>=80:
+                        areas.append((x1,y1,x2,y2))
+            if areas:
+                x1,y1,x2,y2 = max(areas,key=lambda a:(a[2]-a[0])*(a[3]-a[1]))
+                x=(x1+x2)//2
+                adb('shell','input','swipe',str(x),str(y1+int((y2-y1)*.86)),str(x),str(y1+int((y2-y1)*.2)),'400')
+        except (ET.ParseError, subprocess.SubprocessError):
+            pass
+        time.sleep(.5)
+    raise AssertionError('Menu label not found after scrolling: '+', '.join(names))
+
+
 def events(path):
     if not path.exists():
         return []

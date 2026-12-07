@@ -20,6 +20,7 @@ python3 "$repo/experiments/fenix-preview/patch-preview.py" "$source_dir" "$repo/
 python3 "$repo/experiments/fenix-integration/patch-integration.py" "$source_dir"
 python3 "$repo/experiments/fenix-media/patch-media.py" "$source_dir"
 python3 "$repo/experiments/fenix-local-media/patch-local-media.py" "$source_dir"
+python3 "$repo/experiments/fenix-download-retry/patch-retry.py" "$source_dir"
 git diff --check
 ./mach --no-interactive bootstrap --application-choice=mobile_android_artifact_mode --no-agentic-tools
 # Mozilla's artifact-mode target switches the native engine ABI.

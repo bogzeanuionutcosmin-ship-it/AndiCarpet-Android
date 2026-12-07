@@ -123,9 +123,18 @@ final class DownloadsPanel extends LinearLayout {
                 try{LocalPlayerActivity.open(a,Uri.parse(j.uri),j.title,j.mime);}
                 catch(Exception e){Toast.makeText(a,"Fișier indisponibil sau player incompatibil.",Toast.LENGTH_LONG).show();}
             });
-            if(j.state.equals("Eșuat")&&!j.pageId.isEmpty()&&
-                (MediaHealth.expired(j.httpStatus)||j.httpStatus==401||j.httpStatus==403)){
-                Button refreshSource=btn("Reîncarcă pagina sursă");UiIcons.withIcon(refreshSource,R.drawable.ic_reload);
+            if(j.retryable()){
+                Button retry=btn("Reîncearcă descărcarea");UiIcons.withIcon(retry,R.drawable.ic_reload);
+                LayoutParams params=new LayoutParams(-1,dp(40));params.topMargin=dp(6);row.addView(retry,params);
+                retry.setOnClickListener(v->{
+                    if(streams.retry(j)){
+                        Toast.makeText(a,"Descărcarea a fost repornită din sursa salvată.",Toast.LENGTH_SHORT).show();
+                        previous="";refresh();
+                    }else Toast.makeText(a,"Coada este plină sau sursa nu mai este disponibilă.",Toast.LENGTH_SHORT).show();
+                });
+            }
+            if(j.state.equals("Eșuat")&&(j.hasSourcePage()||!j.pageId.isEmpty())){
+                Button refreshSource=btn("Deschide pagina sursă");UiIcons.withIcon(refreshSource,R.drawable.ic_reload);
                 LayoutParams refreshParams=new LayoutParams(-1,dp(40));refreshParams.topMargin=dp(6);
                 row.addView(refreshSource,refreshParams);
                 refreshSource.setOnClickListener(v->recover.accept(j));
@@ -153,6 +162,19 @@ final class DownloadsPanel extends LinearLayout {
             Button details=btn("Detalii eroare");UiIcons.withIcon(details,R.drawable.ic_report);
             LayoutParams bp=new LayoutParams(-1,dp(40));bp.topMargin=dp(8);row.addView(details,bp);
             details.setOnClickListener(v->{if(i.invalidContent())journal.invalidContent(i.id,i.url,i.mime,i.time);else journal.failed(i.id,i.url,i.reason,i.bytes,i.total,i.time);showLog("Eroare descărcare",journal.detail(i.id));});
+            if(i.status==DownloadManager.STATUS_FAILED&&i.mime!=null&&
+                    (i.mime.startsWith("image/")||i.mime.startsWith("video/")||i.mime.startsWith("audio/"))&&
+                    BrowserSession.safeUrl(i.url)&&!BrowserAuthentication.sensitive(i.url)&&
+                    i.reason!=401&&i.reason!=403&&i.reason!=404&&i.reason!=410&&i.reason!=451){
+                Button retry=btn("Reîncearcă descărcarea");UiIcons.withIcon(retry,R.drawable.ic_reload);
+                LayoutParams params=new LayoutParams(-1,dp(40));params.topMargin=dp(6);row.addView(retry,params);
+                retry.setOnClickListener(v->{
+                    String title=MediaDestination.safeName(i.title);
+                    boolean queued=streams.enqueueDirect(i.url,android.webkit.WebSettings.getDefaultUserAgent(a),null,title,i.mime,false);
+                    Toast.makeText(a,queued?"Descărcare repornită.":"Coada este plină sau transferul nu a pornit.",Toast.LENGTH_SHORT).show();
+                    previous="";refresh();
+                });
+            }
         }
     }
     private String state(Item i){

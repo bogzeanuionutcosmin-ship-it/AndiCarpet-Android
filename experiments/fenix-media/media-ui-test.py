@@ -17,7 +17,7 @@ try:
     runtime.wait_label(('Selector fixture active',), timeout=70)
     mark=len(runtime.events(events))
     runtime.wait_label(('Open menu','Menu','More options','Open menu button'),press=True,timeout=40)
-    runtime.wait_label(('Rezoluții video SHIVA',),press=True,timeout=30)
+    runtime.scroll_to_label(('Rezoluții video SHIVA',), timeout=40)
     runtime.wait_label(('2160p · maxim declarat',),timeout=45)
     tree=runtime.screen()
     high=runtime.target(tree,('2160p · maxim declarat',));low=runtime.target(tree,('480p',))

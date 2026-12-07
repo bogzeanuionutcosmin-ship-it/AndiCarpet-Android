@@ -43,3 +43,28 @@ test('standalone browser fixture requires persistent first-party session, serves
     assert.doesNotMatch(JSON.stringify(events), /secret|demo|shiva_fenix_fixture/);
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await fs.rm(dir, {recursive:true, force:true}); }
 });
+
+test('retry fixture really loses the connection, then restores exact media bytes', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiva-fenix-retry-'));
+  const content = Buffer.alloc(4096, 42);
+  await fs.writeFile(path.join(dir, 'video-2160.mp4'), content);
+  const events = [];
+  const server = createFixture(dir, event => events.push(event));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    assert.equal((await fetch(base + '/media/retry-2160.mp4')).status, 403);
+    const login = await fetch(base + '/login', {method:'POST', redirect:'manual'});
+    const headers = {cookie: login.headers.get('set-cookie').split(';')[0]};
+    assert.match(await (await fetch(base + '/retry-page', {headers})).text(), /Download retry fixture/);
+    await assert.rejects(async () => {
+      const response = await fetch(base + '/media/retry-2160.mp4', {headers});
+      await response.arrayBuffer();
+    });
+    assert.ok(events.some(e => e.route === '/media/retry-2160.mp4' && e.status === 0 && e.authorized));
+    assert.equal((await fetch(base + '/retry-ready')).status, 204);
+    const response = await fetch(base + '/media/retry-2160.mp4', {headers});
+    assert.equal(response.status, 200);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), content);
+  } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await fs.rm(dir, {recursive:true, force:true}); }
+});

@@ -1484,8 +1484,8 @@ public class MainActivity extends Activity {
     private void startDownload(Source source,boolean audioOnly){
         PageRuntime page=current;if(page==null||page.closed||source.excluded(page)||!page.sources.containsValue(source))return;
         boolean queued;
-        if(source.youtube!=null)queued=streamDownloads.enqueueYouTube(source.youtube,audioOnly);
-        else if(source.stream!=null)queued=streamDownloads.enqueue(source.stream,page.agent,MediaSelection.origin(page.state.url),audioOnly,page.state.id,MediaLibrary.hash(page.state.url));
+        if(source.youtube!=null)queued=streamDownloads.enqueueYouTube(source.youtube,audioOnly,page.state.url);
+        else if(source.stream!=null)queued=streamDownloads.enqueue(source.stream,page.agent,MediaSelection.origin(page.state.url),audioOnly,page.state.id,MediaLibrary.hash(page.state.url),page.state.url);
         else{
             String name=source.attachmentName!=null?source.attachmentName:android.webkit.URLUtil.guessFileName(source.url,null,source.mime);
             String lower=name.toLowerCase(Locale.ROOT);String mime=source.attachmentMime!=null?source.attachmentMime:"video/mp4";
@@ -1493,7 +1493,7 @@ public class MainActivity extends Activity {
                 if(lower.endsWith(".webm"))mime="video/webm";else if(lower.endsWith(".mkv"))mime="video/x-matroska";else if(lower.endsWith(".mov"))mime="video/quicktime";
                 else if(!lower.endsWith(".mp4"))name="video.mp4";
             }
-            queued=streamDownloads.enqueueDirect(source.url,page.agent,MediaSelection.origin(page.state.url),name,mime,audioOnly,page.state.id,MediaLibrary.hash(page.state.url));
+            queued=streamDownloads.enqueueDirect(source.url,page.agent,MediaSelection.origin(page.state.url),name,mime,audioOnly,page.state.id,MediaLibrary.hash(page.state.url),page.state.url);
         }
         if(queued){downloadQueued();status.setText("În coadă • Descărcări în fundal");handler.postDelayed(()->{if(!isDestroyed()&&current==page)downloadReady();},2800);notifyPermission();toast("Descărcare pornită. Vezi progresul în Descărcări.");}
         else toast("Coada este plină, sursa este deja în coadă sau Android nu a pornit serviciul.");
@@ -1506,7 +1506,12 @@ public class MainActivity extends Activity {
                 reloadPage();return;
             }
         }
-        toast("Tabul sursă a fost închis sau schimbat. Deschide din nou pagina originală.");
+        DownloadRetrySource recipe=job.retrySource;
+        if(recipe!=null&&!recipe.page.isEmpty()){
+            BrowserSession.Page page=newTab(recipe.page);
+            if(page!=null){showPanel(0);activatePage(page,true);toast("Pagina sursă a fost redeschisă. Verifică rezoluția și preview-ul.");return;}
+        }
+        toast("Adresa originală nu este disponibilă pentru această descărcare veche.");
     }
     private void notifyPermission(){
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -1599,7 +1604,7 @@ public class MainActivity extends Activity {
             String mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
             if(mime==null||!mime.startsWith("image/"))mime="image/*";
             String name=android.webkit.URLUtil.guessFileName(image.url,null,mime);
-            if(streamDownloads.enqueueDirect(image.url,web.getSettings().getUserAgentString(),MediaSelection.origin(current.state.url),name,mime,false)){
+            if(streamDownloads.enqueueDirect(image.url,web.getSettings().getUserAgentString(),MediaSelection.origin(current.state.url),name,mime,false,current.state.id,MediaLibrary.hash(current.state.url),current.state.url)){
                 notifyPermission();toast(image.kind.contains("original")?"Imagine originală în coada de descărcări.":"Imagine în coada de descărcări.");
             }else toast("Sursa este deja în coadă sau coada este plină.");
         }catch(Exception e){toast("Imaginea nu a putut fi adăugată.");}

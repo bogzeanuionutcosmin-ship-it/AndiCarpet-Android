@@ -4,16 +4,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createDemoSso } = require('./demo-sso.cjs');
 
-const pages = new Set(['/watch', '/second', '/selector']);
+const pages = new Set(['/watch', '/second', '/selector', '/retry-page']);
 const media = '/media/video-2160.mp4';
 const selectorMedia = new Map([['/media/selector-2160.mp4', 'video-2160.mp4'], ['/media/selector-480.mp4', 'video-480.mp4']]);
 const session = 'shiva_fenix_fixture=demo';
+const retryMedia = '/media/retry-2160.mp4';
 function createFixture(mediaDir, record = () => {}, ssoConfig = null) {
   const sso = ssoConfig ? createDemoSso(ssoConfig.site, ssoConfig.provider) : null;
+  let retryReady = false;
   return http.createServer((req, res) => {
     const authorized = (req.headers.cookie || '').split(/;\s*/).includes(session);
     const url = new URL(req.url, 'http://fixture.invalid');
-    const route = sso?.route(url.pathname) || (pages.has(req.url) || [media, '/login', ...selectorMedia.keys()].includes(req.url) ? req.url : 'other');
+    const route = sso?.route(url.pathname) || (pages.has(req.url) || [media, retryMedia, '/retry-ready', '/login', ...selectorMedia.keys()].includes(req.url) ? req.url : 'other');
     res.once('finish', () => record({ method: req.method, route, authorized, status: res.statusCode }));
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -24,8 +26,35 @@ function createFixture(mediaDir, record = () => {}, ssoConfig = null) {
       return res.end();
     }
     if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
+    // Only the disposable loopback test runner changes this fixture's network state.
+    if (req.url === '/retry-ready') {
+      retryReady = true; res.writeHead(204); return res.end();
+    }
+    if (req.url === retryMedia) {
+      if (!authorized) { res.writeHead(403); return res.end('Fixture session required'); }
+      const file = path.join(mediaDir, 'video-2160.mp4');
+      const length = fs.statSync(file).size;
+      res.writeHead(200, {
+        'Content-Type': 'video/mp4',
+        'Content-Disposition': 'attachment; filename="shiva-retry-2160.mp4"',
+        'Content-Length': length
+      });
+      if (retryReady) return fs.createReadStream(file).pipe(res);
+      // Deliver only a prefix, then terminate the connection before Content-Length.
+      // No successful completion event can be mistaken for a full transfer.
+      res.write(fs.readFileSync(file).subarray(0, Math.min(256, length - 1)));
+      return setTimeout(() => {
+        record({ method: req.method, route: retryMedia, authorized, status: 0 });
+        res.destroy();
+      }, 400);
+    }
     if (pages.has(req.url)) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      if (req.url === '/retry-page') {
+        return res.end(authorized
+          ? '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><h1>Retry fixture active</h1><p><a href="/media/retry-2160.mp4" download>Download retry fixture</a></p>'
+          : '<h1>Fixture signed out</h1>');
+      }
       if (req.url === '/selector') {
         return res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:16px sans-serif}video{width:100%;max-height:160px}</style>' +
           (authorized ? '<h1>Selector fixture active</h1><video preload="none" controls><source src="/media/selector-480.mp4" data-height="480" type="video/mp4"><source src="/media/selector-2160.mp4" data-height="2160" type="video/mp4"></video>' : '<h1>Selector fixture signed out</h1>'));
