@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: shiva-native-emulator-${{ github.ref }}
+  group: shiva-native-gecko-artifact-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   prepare-public-source:
