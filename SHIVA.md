@@ -223,3 +223,13 @@ The regular-tab Fenix menu opens the existing native SHIVA public-copy search pa
 ### Native build time and retained checks
 
 The live job for 47790297248 reached release lint and logged an operation cancellation again after roughly 22 minutes. The native build now configures the pinned source and installs its Gecko artifacts directly before the Fenix release Gradle target. This omits the redundant top-level build of unrelated Android examples and debug APKs. The release target still runs its upstream Gecko staging and lint dependencies. Gradle dependency caching is enabled for both native architecture workflows. The new path must pass the complete APK and Android gates.
+
+### Stable release validation status (2026-12-07)
+
+| Gate | Result |
+| --- | --- |
+| WebView unit, integration and Android runtime | Run 47792708756 passed, including AdBlock popup behavior, tab and cookie persistence, rotation, failed-source recovery, Smart Link challenge UI, uninterrupted HLS and MP4 Range recovery. |
+| Signed upgrade from `shiva-stable-1043` | Internal run 47793839757 passed with candidate version code 1051. It matched the pinned signing certificate, verified the checksums and ARM64 MP3 library, installed via Android over 1043 with the original first-install time, and launched. The publication step was skipped. |
+| Fenix resolution menu and complete Android suite | The source fix and upstream patch checks passed. Run 47790297248 stopped in release lint on the runner before the fixed APK was available. Run 47794810847 carries the shorter build route, menu correction and reverse image search panel. |
+| Fenix migration and production release | The preview package and disposable signing identity are separate. Google OAuth with a real provider, preservation of legacy authenticated sessions when changing engines, remaining Fenix features and the complete native/ARM64 gates are outstanding. |
+| Stable update feed | Current release is `shiva-stable-1043`. The downloaded baseline matched SHA-256 `ef8a3d9ff7ab6a675fcca986bcb79c493ec184563dfd6c14f0bb1765b6a892c3` and its Android signature verified. The updater has no new stable version to offer. |
