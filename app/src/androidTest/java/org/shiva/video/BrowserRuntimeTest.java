@@ -348,8 +348,27 @@ public final class BrowserRuntimeTest {
             assertEquals("Eșuat",job.state);
             assertNotNull(job.retrySource);assertEquals(RETRY_URL,job.retrySource.url);assertEquals(RETRY_PAGE,job.retrySource.page);
             assertFalse("Persisted authenticated ciphertext",job.retryBlob.isEmpty());
-            String history=context.getSharedPreferences("stream_downloads",0).getString("history","");
-            assertTrue(history.contains(job.retryBlob));assertFalse(history.contains(RETRY_URL));assertFalse(history.contains(RETRY_PAGE));
+            // Android's JSONObject escapes slash characters (including Base64 slash);
+            // compare decoded field values, not the serialized JSON text.
+            org.json.JSONObject record=null;
+            long persistedDeadline=System.currentTimeMillis()+10000;
+            while(System.currentTimeMillis()<persistedDeadline){
+                org.json.JSONArray items=new org.json.JSONArray(context.getSharedPreferences("stream_downloads",0).getString("history","[]"));
+                for(int i=0;i<items.length();i++){
+                    org.json.JSONObject row=items.getJSONObject(i);
+                    if(job.id.equals(row.optString("id"))&&"Eșuat".equals(row.optString("state"))){record=row;break;}
+                }
+                if(record!=null)break;
+                Thread.sleep(100);
+            }
+            assertNotNull("Failed transfer record persisted",record);
+            assertEquals("Exact ciphertext in decoded JSON",job.retryBlob,record.optString("retrySource"));
+            java.util.Iterator<String> fields=record.keys();
+            while(fields.hasNext()){
+                String value=record.optString(fields.next());
+                assertFalse("Source token must not appear in plaintext",value.contains("synthetic-retry-token"));
+                assertFalse("Original page must not appear in plaintext",value.contains(RETRY_PAGE));
+            }
             try{RetrySourceVault.open("different-job",job.retryBlob);fail("Ciphertext was transplantable");}catch(Exception expected){}
         }
     }

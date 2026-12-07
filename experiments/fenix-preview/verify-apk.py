@@ -30,6 +30,8 @@ def verify_metadata(badging, xml, abi, zip_names):
             raise ValueError('Unexpected permission: ' + permission)
     if f'lib/{abi}/libxul.so' not in zip_names:
         raise ValueError('Missing native Gecko engine for requested ABI')
+    if f'lib/{abi}/libshiva_mp3.so' not in zip_names or 'assets/SHINE_LICENSE.txt' not in zip_names:
+        raise ValueError('Missing native SHIVA MP3 encoder or license')
     if "application-label:'SHIVA Browser Preview'" not in badging:
         raise ValueError('Wrong launcher identity')
 

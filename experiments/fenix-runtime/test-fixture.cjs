@@ -8,6 +8,7 @@ test('standalone browser fixture requires persistent first-party session, serves
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shiva-fenix-'));
   const content = Buffer.from('synthetic media bytes');
   await fs.writeFile(path.join(dir, 'video-2160.mp4'), content);
+  await fs.writeFile(path.join(dir, 'video-export.mp4'), content);
   const events = [];
   const server = createFixture(dir, event => events.push(event));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -17,6 +18,7 @@ test('standalone browser fixture requires persistent first-party session, serves
     assert.equal((await fetch(base + '/media/video-2160.mp4')).status, 403);
     assert.match(await (await fetch(base + '/selector')).text(), /Selector fixture signed out/);
     assert.equal((await fetch(base + '/media/selector-2160.mp4')).status, 403);
+    assert.equal((await fetch(base + '/media/export-source.mp4')).status, 403);
     const login = await fetch(base + '/login', {method:'POST', redirect:'manual'});
     assert.equal(login.status, 303);
     assert.match(login.headers.get('set-cookie'), /Max-Age=3600; HttpOnly; SameSite=Lax/);
@@ -29,6 +31,11 @@ test('standalone browser fixture requires persistent first-party session, serves
     assert.equal(selected.status, 200);
     assert.match(selected.headers.get('content-disposition'), /shiva-selector-2160.mp4/);
     assert.deepEqual(Buffer.from(await selected.arrayBuffer()), content);
+    assert.match(await (await fetch(base + '/export-page', {headers})).text(), /Export fixture active/);
+    const exportFile = await fetch(base + '/media/export-source.mp4', {headers});
+    assert.equal(exportFile.status, 200);
+    assert.match(exportFile.headers.get('content-disposition'), /shiva-export-source.mp4/);
+    assert.deepEqual(Buffer.from(await exportFile.arrayBuffer()), content);
     const file = await fetch(base + '/media/video-2160.mp4', {headers});
     assert.equal(file.status, 200);
     assert.match(file.headers.get('content-disposition'), /shiva-fenix-fixture-2160.mp4/);

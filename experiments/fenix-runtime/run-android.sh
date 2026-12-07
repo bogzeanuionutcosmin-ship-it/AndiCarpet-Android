@@ -85,6 +85,7 @@ if [[ -n "${SHIVA_FENIX_MIGRATION_TEST_APK:-}" ]]; then
   SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-download-retry/retry-ui-test.py
   fixture_instrument gallery-seed
   SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-local-media/gallery-ui-test.py
+  SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-local-export/export-ui-test.py
   fixture_instrument gallery-verify
   # Instrumentation restarts the isolated browser. Re-enter the signed-in fixture.
   adb shell am start -W -a android.intent.action.VIEW -d http://127.0.0.1:18080/watch -p "$package"

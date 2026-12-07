@@ -21,6 +21,7 @@ python3 "$repo/experiments/fenix-integration/patch-integration.py" "$source_dir"
 python3 "$repo/experiments/fenix-media/patch-media.py" "$source_dir"
 python3 "$repo/experiments/fenix-local-media/patch-local-media.py" "$source_dir"
 python3 "$repo/experiments/fenix-download-retry/patch-retry.py" "$source_dir"
+python3 "$repo/experiments/fenix-local-export/patch-export.py" "$source_dir"
 git diff --check
 ./mach --no-interactive bootstrap --application-choice=mobile_android_artifact_mode --no-agentic-tools
 # Mozilla's artifact-mode target switches the native engine ABI.
@@ -31,6 +32,7 @@ java_bin="$(find "$HOME/.mozbuild/jdk" -type f -path '*/bin/javac' -print -quit)
 test -n "$java_bin"
 export JAVA_HOME="$(dirname "$(dirname "$java_bin")")"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+bash "$repo/experiments/fenix-local-export/build-mp3.sh" "$source_dir" "$abi"
 ./mach build
 # Use the release variant, not debug or a debug variant made superficially non-debuggable.
 # Upstream's non-debug UI-test optimization switch is used only for this preview.
@@ -77,7 +79,8 @@ https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/tree/${GITHUB_
 The preview is independently named and is not an official Mozilla product.
 Standard upstream browser service and license notices remain in the source/application.
 Includes regular-tab/bookmark metadata import, guarded updater and UI lock, direct-source resolution menu, and local catalog/player.
-No production browsing data, cookie transfer, native download-history integration, local export queue, or protected gallery migration is included.
+The local gallery imports app-owned completed downloads and includes the existing Media3 video edits and pinned Shine MP3 encoder. No production browsing data, cookie transfer, or protected gallery migration is included.
+Shine (pinned source 1fbbe00843feece1166cc06b6599b91c5401edfa): https://github.com/toots/shine ; license included in assets/SHINE_LICENSE.txt. SHIVA JNI source and reproducible build instructions are in app/src/main/cpp and experiments/fenix-local-export.
 The source for the native SHIVA integration is at experiments/fenix-integration in the same commit.
 NOTICE
 cat "$work/SHA256SUMS"
