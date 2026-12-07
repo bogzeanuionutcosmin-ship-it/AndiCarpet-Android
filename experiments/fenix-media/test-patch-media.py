@@ -24,7 +24,11 @@ class PatchTest(unittest.TestCase):
             self.assertIn(m.DRAG_NEW, dialog)
             self.assertIn(m.SHEET_CALL_NEW, dialog)
             self.assertIn(m.SHEET_MODIFIER_NEW, sheet)
-            self.assertTrue((root/'mobile/android/fenix/app/src/main/assets/shiva-media/manifest.json').exists())
+            main=root/'mobile/android/fenix/app/src/main'
+            self.assertTrue((main/'assets/shiva-media/manifest.json').exists())
+            self.assertTrue((main/'assets/shiva-media/smart_link_status.js').exists())
+            self.assertTrue((main/'java/org/shiva/video/SmartLinkProvider.java').exists())
+            self.assertTrue((main/'res/drawable/shiva_smart_link.xml').exists())
             with self.assertRaises(ValueError): m.patch(root)
     def test_context_mismatch_does_not_copy(self):
         with tempfile.TemporaryDirectory() as d:

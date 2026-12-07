@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "SHIVA Media",
   "version": "1.0.0",
-  "description": "User-initiated inspection of declared direct video files in the current page.",
+  "description": "User-initiated inspection of declared direct video files and visible short-link status in the current page.",
   "browser_specific_settings": {"gecko": {"id": "shiva-media@shiva.invalid"}},
   "permissions": ["nativeMessaging", "geckoViewAddons", "https://*/*", "http://127.0.0.1/*"],
   "background": {"scripts": ["background.js"], "persistent": true},

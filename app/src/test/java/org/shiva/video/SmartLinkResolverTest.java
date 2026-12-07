@@ -9,13 +9,13 @@ public class SmartLinkResolverTest {
     private static final String FINAL = "https://example.org/public/video.mp4";
 
     @Test public void detectsRealProviderHostsAndRejectsLookalikes() {
-        assertEquals(SmartLinkResolver.Provider.CUTTY, SmartLinkResolver.Provider.detect(SOURCE));
-        assertEquals(SmartLinkResolver.Provider.LOOTLABS, SmartLinkResolver.Provider.detect(SECOND));
-        assertEquals(SmartLinkResolver.Provider.LINKVERTISE, SmartLinkResolver.Provider.detect("https://www.linkvertise.com/a"));
-        assertNull(SmartLinkResolver.Provider.detect("https://cutty.io.evil.example/a"));
-        assertNull(SmartLinkResolver.Provider.detect("https://cutty.io@evil.example/a"));
-        assertNull(SmartLinkResolver.Provider.detect("https://cutty.io:444/a"));
-        assertNull(SmartLinkResolver.Provider.detect("https://cutty.io/challenge"));
+        assertEquals(SmartLinkProvider.CUTTY, SmartLinkProvider.detect(SOURCE));
+        assertEquals(SmartLinkProvider.LOOTLABS, SmartLinkProvider.detect(SECOND));
+        assertEquals(SmartLinkProvider.LINKVERTISE, SmartLinkProvider.detect("https://www.linkvertise.com/a"));
+        assertNull(SmartLinkProvider.detect("https://cutty.io.evil.example/a"));
+        assertNull(SmartLinkProvider.detect("https://cutty.io@evil.example/a"));
+        assertNull(SmartLinkProvider.detect("https://cutty.io:444/a"));
+        assertNull(SmartLinkProvider.detect("https://cutty.io/challenge"));
     }
 
     @Test public void tracksOnlyTheApprovedDestinationAndDoesNotSaveIntermediateProviders() {

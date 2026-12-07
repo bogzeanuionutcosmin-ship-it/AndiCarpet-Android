@@ -1,47 +1,13 @@
 package org.shiva.video;
 
 import java.net.URI;
-import java.util.Locale;
 import java.util.Objects;
 
 /** Tracks approved, top-level browser navigation. Transport stays in the current tab. */
 final class SmartLinkResolver {
     static final String ENABLED = "smart_links_enabled";
 
-    enum Provider {
-        CUTTY("Cutty.io", "cutty.io"),
-        LINKVERTISE("Linkvertise", "linkvertise.com", "linkvertise.net"),
-        LOOTLABS("LootLabs", "lootlabs.gg", "loot-link.com", "loot-links.com"),
-        OUO("ouo.io", "ouo.io", "ouo.press"),
-        SHRINKME("ShrinkMe", "shrinkme.io"),
-        ADFLY("AdFly", "adf.ly"),
-        BITLY("Bitly", "bit.ly"),
-        TINYURL("TinyURL", "tinyurl.com");
-
-        final String label;
-        private final String[] domains;
-
-        Provider(String label, String... domains) {
-            this.label = label;
-            this.domains = domains;
-        }
-
-        static Provider detect(String url) {
-            if (!BrowserSession.safeUrl(url) || BrowserAuthentication.sensitive(url)) return null;
-            URI uri = URI.create(url);
-            if (uri.getPort() != -1 && uri.getPort() != 443) return null;
-            String host = uri.getHost().toLowerCase(Locale.ROOT);
-            if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
-            for (Provider provider : values()) {
-                for (String domain : provider.domains) {
-                    if (host.equals(domain) || host.endsWith("." + domain)) return provider;
-                }
-            }
-            return null;
-        }
-    }
-
-    private Provider provider;
+    private SmartLinkProvider provider;
     private String initial;
     private String expected;
     private Object retryTicket;
@@ -52,7 +18,7 @@ final class SmartLinkResolver {
 
     boolean begin(String source, String next) {
         clear();
-        provider = Provider.detect(source);
+        provider = SmartLinkProvider.detect(source);
         if (provider == null || !NavigationGuard.chainTarget(source) || !NavigationGuard.chainTarget(next)) {
             clear();
             return false;
@@ -102,7 +68,7 @@ final class SmartLinkResolver {
     String finished(String url) {
         if (expected == null || !NavigationGuard.sameDocument(expected, url)) return null;
         expected = null;
-        if (Provider.detect(url) != null || !NavigationGuard.chainTarget(url)) return null;
+        if (SmartLinkProvider.detect(url) != null || !NavigationGuard.chainTarget(url)) return null;
         destination = url;
         return url;
     }
@@ -122,7 +88,7 @@ final class SmartLinkResolver {
     String destination(String currentUrl) { return Objects.equals(destination, currentUrl) ? destination : null; }
 
     String status(String currentUrl) {
-        Provider active = Provider.detect(currentUrl);
+        SmartLinkProvider active = SmartLinkProvider.detect(currentUrl);
         if (expected != null) return provider.label + " · în curs · " + hops + " redirecționări";
         if (destination(currentUrl) != null) return "Destinație deschisă · " + hops + " redirecționări";
         if (failure != null) return failure;

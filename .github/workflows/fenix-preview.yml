@@ -2,7 +2,7 @@ name: SHIVA isolated non-debug authentication preview
 on:
   push:
     branches: [main]
-    paths: ['experiments/fenix-preview/**', 'experiments/fenix-integration/**', 'experiments/fenix-media/**', 'experiments/fenix-local-media/**', 'experiments/fenix-download-retry/**', 'experiments/fenix-local-export/**', 'experiments/fenix-image-search/**', '.github/workflows/fenix-preview.yml']
+    paths: ['experiments/fenix-preview/**', 'experiments/fenix-integration/**', 'experiments/fenix-media/**', 'experiments/fenix-local-media/**', 'experiments/fenix-download-retry/**', 'experiments/fenix-local-export/**', 'experiments/fenix-image-search/**', 'app/src/main/java/org/shiva/video/SmartLinkProvider.java', 'app/src/main/assets/smart_link_status.js', 'app/src/main/res/drawable/ic_external.xml', '.github/workflows/fenix-preview.yml']
   workflow_dispatch:
 permissions:
   contents: read

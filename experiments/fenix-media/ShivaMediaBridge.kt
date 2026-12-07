@@ -10,29 +10,39 @@ import mozilla.components.concept.engine.webextension.Port
 import org.json.JSONObject
 import java.util.UUID
 
-/** Explicit browser-menu action; only a count returns from the browser extension. */
+/** Explicit browser-menu actions with bounded replies from the packaged extension. */
 object ShivaMediaBridge {
     private const val ID = "shiva-media@shiva.invalid"
     private const val CHANNEL = "shiva_media"
     private val main = Handler(Looper.getMainLooper())
     private var connectedPort: Port? = null
-    private var pending: String? = null
+    private data class Request(val id: String, val receive: (JSONObject?) -> Unit)
+
+    private var pending: Request? = null
     private var installed = false
 
-    fun install(engine: Engine, context: Context) {
+    fun install(engine: Engine) {
         if (installed) return
         installed = true
-        val app = context.applicationContext
         engine.installBuiltInWebExtension(ID, "resource://android/assets/shiva-media/", onSuccess = { extension ->
             extension.registerBackgroundMessageHandler(CHANNEL, object : MessageHandler {
                 override fun onPortConnected(port: Port) { main.post { connectedPort = port } }
-                override fun onPortDisconnected(port: Port) { main.post { if (connectedPort === port) { connectedPort = null; pending = null } } }
+                override fun onPortDisconnected(port: Port) {
+                    main.post {
+                        if (connectedPort === port) {
+                            connectedPort = null
+                            val request = pending
+                            pending = null
+                            request?.receive?.invoke(null)
+                        }
+                    }
+                }
                 override fun onPortMessage(message: Any, port: Port) {
                     main.post {
-                        if (connectedPort !== port || message !is JSONObject || pending == null || message.optString("id") != pending) return@post
+                        val request = pending ?: return@post
+                        if (connectedPort !== port || message !is JSONObject || message.optString("id") != request.id) return@post
                         pending = null
-                        val count = message.optInt("count", 0).coerceIn(0, 256)
-                        if (count == 0) toast(app, "Nu am găsit fișiere video directe declarate pe această pagină.")
+                        request.receive(message)
                     }
                 }
             })
@@ -47,17 +57,42 @@ object ShivaMediaBridge {
 
     fun request(context: Context, page: String) {
         if (!eligible(context, page)) return
-        val connection = connectedPort ?: run { toast(context, "Selectorul se inițializează. Încearcă din nou."); return }
-        val id = UUID.randomUUID().toString()
-        pending = id
-        try {
-            connection.postMessage(JSONObject().put("action", "scan").put("id", id).put("page", page))
-        } catch (_: RuntimeException) {
-            pending = null
-            toast(context, "Selectorul video nu este disponibil.")
+        send("scan", page) { response ->
+            val count = response?.optInt("count", 0) ?: 0
+            if (response == null) toast(context, "Selectorul video nu este disponibil.")
+            else if (count == 0) toast(context, "Nu am găsit fișiere video directe declarate pe această pagină.")
+        }
+    }
+
+    fun requestShortLinkStatus(context: Context, page: String, receive: (JSONObject?) -> Unit) {
+        if (!ShivaSmartLink.enabled(context) || ShivaSmartLink.providerLabel(context, page) == null) {
+            receive(null)
             return
         }
-        main.postDelayed({ if (pending == id) { pending = null; toast(context.applicationContext, "Selectorul video nu a răspuns.") } }, 12000)
+        send("short-link-status", page) { receive(it?.optJSONObject("status")) }
+    }
+
+    private fun send(action: String, page: String, receive: (JSONObject?) -> Unit) {
+        val connection = connectedPort
+        if (connection == null || pending != null) {
+            receive(null)
+            return
+        }
+        val request = Request(UUID.randomUUID().toString(), receive)
+        pending = request
+        try {
+            connection.postMessage(JSONObject().put("action", action).put("id", request.id).put("page", page))
+        } catch (_: RuntimeException) {
+            pending = null
+            receive(null)
+            return
+        }
+        main.postDelayed({
+            if (pending === request) {
+                pending = null
+                receive(null)
+            }
+        }, 12_000)
     }
 
     private fun toast(context: Context, message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createDemoSso } = require('./demo-sso.cjs');
 
-const pages = new Set(['/watch', '/second', '/selector', '/retry-page', '/export-page']);
+const pages = new Set(['/watch', '/second', '/selector', '/retry-page', '/export-page', '/short-link-demo']);
 const media = '/media/video-2160.mp4';
 const selectorMedia = new Map([['/media/selector-2160.mp4', 'video-2160.mp4'], ['/media/selector-480.mp4', 'video-480.mp4']]);
 const session = 'shiva_fenix_fixture=demo';
@@ -71,6 +71,9 @@ function createFixture(mediaDir, record = () => {}, ssoConfig = null) {
         return res.end(authorized
           ? '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><h1>Retry fixture active</h1><p><a href="/media/retry-2160.mp4" download>Download retry fixture</a></p>'
           : '<h1>Fixture signed out</h1>');
+      }
+      if (req.url === '/short-link-demo') {
+        return res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><h1>Smart Link fixture active</h1><p class="g-recaptcha">Local test verification widget</p>');
       }
       if (req.url === '/selector') {
         return res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:16px sans-serif}video{width:100%;max-height:160px}</style>' +

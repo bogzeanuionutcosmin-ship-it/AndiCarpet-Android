@@ -481,6 +481,7 @@ public final class BrowserRuntimeTest {
     private static final String RESTART_ORIGIN="https://127.0.0.1:18082";
     private static final String RESTART_MEDIA=RESTART_ORIGIN+"/restart.mp4";
     private static final String RESTART_TITLE="SHIVA Android restart fixture";
+    private static final String PAUSED_TITLE="SHIVA Android pause fixture";
 
     @Test public void testSeedPartialForProcessRestart() throws Exception {
         android.os.Bundle arguments=InstrumentationRegistry.getArguments();
@@ -498,15 +499,25 @@ public final class BrowserRuntimeTest {
                 }));
             assertTrue(stored.await(10,TimeUnit.SECONDS)&&accepted.get());
             CookieManager.getInstance().flush();
-            scenario.onActivity(activity->assertTrue(streams.enqueueDirect(RESTART_MEDIA,"SHIVA Android fixture",RESTART_ORIGIN,
-                RESTART_TITLE,"video/mp4",false,"restart-fixture","restart",RESTART_ORIGIN)));
-            StreamDownloads.Job job=streams.snapshot().stream().filter(j->RESTART_TITLE.equals(j.title))
-                .findFirst().orElseThrow(AssertionError::new);
-            java.io.File directory=new java.io.File(new java.io.File(context.getCacheDir(),"stream-work"),job.directWorkId);
-            DirectDownloadCheckpoint checkpoint=new DirectDownloadCheckpoint(directory,job.directWorkId,job.sourceKey);
-            java.io.File input=new java.io.File(directory,"input");
-            waitFor("Download is in progress with a durable checkpoint",()->job.bytes>16384&&checkpoint.load(input)!=null);
-            assertTrue(job.active());
+            scenario.onActivity(activity->{
+                assertTrue(streams.enqueueDirect(RESTART_MEDIA,"SHIVA Android fixture",RESTART_ORIGIN,
+                    RESTART_TITLE,"video/mp4",false,"restart-fixture","restart",RESTART_ORIGIN));
+                assertTrue(streams.enqueueDirect(RESTART_ORIGIN+"/pause.mp4","SHIVA Android fixture",RESTART_ORIGIN,
+                    PAUSED_TITLE,"video/mp4",false,"restart-fixture","pause",RESTART_ORIGIN));
+            });
+            for(String title:new String[]{RESTART_TITLE,PAUSED_TITLE}){
+                StreamDownloads.Job job=streams.snapshot().stream().filter(j->title.equals(j.title))
+                    .findFirst().orElseThrow(AssertionError::new);
+                java.io.File directory=new java.io.File(new java.io.File(context.getCacheDir(),"stream-work"),job.directWorkId);
+                DirectDownloadCheckpoint checkpoint=new DirectDownloadCheckpoint(directory,job.directWorkId,job.sourceKey);
+                java.io.File input=new java.io.File(directory,"input");
+                waitFor("Download is in progress with a durable checkpoint",()->job.bytes>16384&&checkpoint.load(input)!=null);
+                assertTrue(job.active());
+                if(PAUSED_TITLE.equals(title)){
+                    scenario.onActivity(activity->streams.pause(job));
+                    assertTrue(job.paused);
+                }
+            }
         }finally{
             javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(before);
         }
@@ -530,6 +541,11 @@ public final class BrowserRuntimeTest {
             assertNotEquals(old.id,resumed.id);
             waitFor("Resumed download completes",()->!resumed.active());
             verifyStoredMedia(context,resumed,arguments.getString("shivaRestartSha"));
+            StreamDownloads.Job paused=streams.snapshot().stream().filter(j->PAUSED_TITLE.equals(j.title))
+                .findFirst().orElseThrow(AssertionError::new);
+            assertTrue("Paused partial stays available for an explicit retry",paused.retryable());
+            assertFalse("Opening SHIVA did not restart a paused transfer",paused.active());
+            assertFalse("The paused checkpoint was not scheduled",paused.resumeOnLaunch);
         }finally{
             javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(before);
         }

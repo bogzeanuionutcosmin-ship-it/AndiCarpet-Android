@@ -464,7 +464,7 @@ public class MainActivity extends Activity {
         if(tab==null||tab.closed||!smartLinksEnabled())return;
         String url=tab.state.url;
         WebView view=tab.view;
-        if(SmartLinkResolver.Provider.detect(url)!=null&&smartLinkPageVisible(tab,view,url)){
+        if(SmartLinkProvider.detect(url)!=null&&smartLinkPageVisible(tab,view,url)){
             try(InputStream asset=getAssets().open("smart_link_status.js");ByteArrayOutputStream data=new ByteArrayOutputStream()){
                 byte[] buffer=new byte[4096];int read;
                 while((read=asset.read(buffer))!=-1)data.write(buffer,0,read);
@@ -485,7 +485,7 @@ public class MainActivity extends Activity {
         if(destination!=null)details.setPositiveButton("Copiază linkul",(dialog,which)->{
             if(tab==current&&tab.smartLink.destination(tab.state.url)!=null)copyPage();
         });
-        else if(tab.guardNavigation&&SmartLinkResolver.Provider.detect(url)!=null&&!tab.smartLink.resolving())
+        else if(tab.guardNavigation&&SmartLinkProvider.detect(url)!=null&&!tab.smartLink.resolving())
             details.setPositiveButton("Urmărește linkul",(dialog,which)->{
                 if(tab==current&&Objects.equals(tab.state.url,url))offerRedirectChain(tab,url);
             });
@@ -1062,7 +1062,7 @@ public class MainActivity extends Activity {
         String host=Uri.parse(url).getHost();
         String target=DirectFileLink.downloadUrl(url);
         String origin=p.state.url;
-        boolean smartLink=smartLinksEnabled()&&SmartLinkResolver.Provider.detect(origin)!=null;
+        boolean smartLink=smartLinksEnabled()&&SmartLinkProvider.detect(origin)!=null;
         boolean chain=(continuation||smartLink)&&NavigationGuard.chainTarget(target);
         AlertDialog d=new AlertDialog.Builder(this).setTitle("Deschizi această pagină?")
             .setMessage("Destinație: "+host+"\nProtecția navigării rămâne activă."+(chain?"\nUrmărirea automată permite maximum 8 redirecționări HTTPS în 60 de secunde.":""))

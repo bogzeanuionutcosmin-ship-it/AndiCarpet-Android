@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pinned native browser menu + packaged direct-source selector; internal validation only."""
+"""Pinned native browser menu, direct-source selector and short-link status for internal validation."""
 from pathlib import Path
 import subprocess
 import sys
@@ -7,9 +7,9 @@ import sys
 REVISION = '33d569888c777e03a147c8318550602589eca55d'
 LOCAL = Path(__file__).resolve().parent
 APP = '        initializeWebExtensionSupport()\n'
-APP_NEW = APP + '        org.shiva.video.ShivaMediaBridge.install(components.core.engine, this)\n'
+APP_NEW = APP + '        org.shiva.video.ShivaMediaBridge.install(components.core.engine)\n'
 PARAM = '    moreSettingsSubmenu: @Composable () -> Unit,\n    extensionSubmenu: @Composable () -> Unit,\n) {\n    MenuFrame('
-PARAM_NEW = '    onShivaMediaClick: (() -> Unit)? = null,\n    moreSettingsSubmenu: @Composable () -> Unit,\n    extensionSubmenu: @Composable () -> Unit,\n) {\n    MenuFrame('
+PARAM_NEW = '    onShivaMediaClick: (() -> Unit)? = null,\n    onShivaSmartLink: (() -> Unit)? = null,\n    shivaSmartLinkEnabled: Boolean = false,\n    moreSettingsSubmenu: @Composable () -> Unit,\n    extensionSubmenu: @Composable () -> Unit,\n) {\n    MenuFrame('
 MENU = '        if (accessPoint == MenuAccessPoint.Browser) {\n            ToolsAndActionsMenuGroup('
 MENU_NEW = '''        if (accessPoint == MenuAccessPoint.Browser && onShivaMediaClick != null) {
             MenuGroup {
@@ -17,6 +17,20 @@ MENU_NEW = '''        if (accessPoint == MenuAccessPoint.Browser && onShivaMedia
                     label = "Rezoluții video SHIVA",
                     beforeIconPainter = painterResource(id = iconsR.drawable.mozac_ic_download_24),
                     onClick = onShivaMediaClick,
+                )
+            }
+        }
+
+        if (accessPoint == MenuAccessPoint.Browser && onShivaSmartLink != null) {
+            MenuGroup {
+                MenuItem(
+                    label = if (shivaSmartLinkEnabled) {
+                        "Smart Link SHIVA · Activat"
+                    } else {
+                        "Smart Link SHIVA · Dezactivat"
+                    },
+                    beforeIconPainter = painterResource(id = R.drawable.shiva_smart_link),
+                    onClick = onShivaSmartLink,
                 )
             }
         }
@@ -37,7 +51,23 @@ SHEET_MODIFIER_NEW = '''                    .then(
                         },
                     )'''
 CALL = '                            MainMenu(\n                                accessPoint = args.accesspoint,\n'
-CALL_NEW = CALL + '''                                onShivaMediaClick = if (
+CALL_NEW = CALL + '''                                shivaSmartLinkEnabled = org.shiva.video.ShivaSmartLink.enabled(context),
+                                onShivaSmartLink = if (
+                                    args.accesspoint == MenuAccessPoint.Browser && selectedTab != null && !selectedTab.content.private
+                                ) {
+                                    {
+                                        val activity = requireActivity()
+                                        val remainsCurrent = {
+                                            val current = browserStore.state.selectedTab
+                                            !activity.isFinishing && !activity.isDestroyed &&
+                                                current != null && current.id == selectedTab.id && !current.content.private &&
+                                                current.content.url == selectedTab.content.url
+                                        }
+                                        this@MenuDialogFragment.dismissAllowingStateLoss()
+                                        org.shiva.video.ShivaSmartLink.open(activity, selectedTab.content.url, remainsCurrent)
+                                    }
+                                } else null,
+                                onShivaMediaClick = if (
                                     args.accesspoint == MenuAccessPoint.Browser && selectedTab != null && !selectedTab.content.private &&
                                     org.shiva.video.ShivaMediaBridge.eligible(context, selectedTab.content.url)
                                 ) {
@@ -78,7 +108,11 @@ def patch(root):
                (menu, replace(replace(menu.read_text(), PARAM, PARAM_NEW), MENU, MENU_NEW)),
                (dialog, dialog_text),
                (sheet, sheet_text)]
-    copies = [(LOCAL / 'ShivaMediaBridge.kt', java / 'org/shiva/video/ShivaMediaBridge.kt')]
+    legacy = LOCAL.parent.parent / 'app/src/main'
+    copies = [(LOCAL / name, java / 'org/shiva/video' / name) for name in ('ShivaMediaBridge.kt', 'ShivaSmartLink.kt')]
+    copies.append((legacy / 'java/org/shiva/video/SmartLinkProvider.java', java / 'org/shiva/video/SmartLinkProvider.java'))
+    copies.append((legacy / 'assets/smart_link_status.js', app / 'assets/shiva-media/smart_link_status.js'))
+    copies.append((legacy / 'res/drawable/ic_external.xml', app / 'res/drawable/shiva_smart_link.xml'))
     copies += [(p, app / 'assets/shiva-media' / p.name) for p in (LOCAL / 'extension').iterdir() if p.is_file()]
     if any(dst.exists() for _,dst in copies): raise ValueError('Media integration already exists')
     contents = [(dst, src.read_bytes()) for src,dst in copies]
@@ -92,4 +126,4 @@ if __name__ == '__main__':
     if subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip() != REVISION:
         raise ValueError('Unexpected source revision')
     patch(root)
-    print('SHIVA direct-file resolution menu installed (internal build only).')
+    print('SHIVA direct-file resolution and short-link status installed (internal build only).')

@@ -105,6 +105,11 @@ for method in testSeedPartialForProcessRestart testResumePartialAfterProcessRest
 done
 test "$(grep -Fxc 'restart-partial' "$fixture/events")" = 1
 test "$(grep -Fxc 'restart-resumed' "$fixture/events")" = 1
+test "$(grep -Fxc 'pause-partial' "$fixture/events")" = 1
+if grep -Fxq 'pause-resumed' "$fixture/events"; then
+  echo 'A user-paused transfer resumed unexpectedly after restart'
+  exit 1
+fi
 
 # Opt-in stable publication: exercise the exact release APK with the installed stable app.
 if [[ -n "${SHIVA_BASELINE_APK:-}" ]]; then
