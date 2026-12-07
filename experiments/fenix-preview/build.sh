@@ -39,21 +39,10 @@ test -n "$java_bin"
 export JAVA_HOME="$(dirname "$(dirname "$java_bin")")"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
 bash "$repo/experiments/fenix-local-export/build-mp3.sh" "$source_dir" "$abi"
-# Materialize the pinned Gecko artifacts without a full top-level build of
-# Android example apps and debug test APKs. The release Gradle task runs the
-# upstream machBuildFaster and machStagePackage dependencies for GeckoView.
-./mach configure
-./mach artifact install
-# The pinned root Gradle build reads buildid.h before invoking faster tasks.
-# Mozilla's Git artifact checkout can legitimately emit an empty source-repo.h.
-make -C objdir-frontend buildid.h source-repo.h
-test -s objdir-frontend/buildid.h
-# Use the release variant, not debug or a debug variant made superficially non-debuggable.
-# Upstream's non-debug UI-test optimization switch is used only for this preview.
-run_gradle() {
+run_mozilla() {
   local log status
   log="$(mktemp "$RUNNER_TEMP/fenix-gradle.XXXXXX")"
-  if ./mach gradle "$@" 2>&1 | tee "$log"; then
+  if ./mach "$@" 2>&1 | tee "$log"; then
     rm -f "$log"
     return 0
   else
@@ -62,19 +51,23 @@ run_gradle() {
   if grep -Fq 'Received status code 429 from server: Too Many Requests' "$log" &&
      grep -Fq 'https://repo.maven.apache.org/maven2/' "$log"; then
     rm -f "$log"
-    echo 'Maven Central rate-limited a dependency request. Retrying Gradle once after 60 seconds.'
+    echo 'Maven Central rate-limited a dependency request. Retrying the Mozilla build command once after 60 seconds.'
     sleep 60
-    ./mach gradle "$@"
+    ./mach "$@"
   else
     rm -f "$log"
     return "$status"
   fi
 }
 
+# The upstream build generates GeckoView Java sources as well as native
+# packages. Lint and release assembly both consume that generated source.
+run_mozilla build
+# Use the release variant. The non-debug optimization switch is preview-only.
 gradle_flags=(-PdisableDebugSigning -PdisableOptimization)
 case "$mode" in
   lint)
-    run_gradle fenix:lintVitalRelease --max-workers=2 "${gradle_flags[@]}"
+    run_mozilla gradle fenix:lintVitalRelease --max-workers=2 "${gradle_flags[@]}"
     exit 0
     ;;
   apk)
@@ -82,7 +75,7 @@ case "$mode" in
     gradle_flags+=(-x :fenix:lintVitalRelease)
     ;;
 esac
-run_gradle fenix:assembleRelease "${gradle_flags[@]}"
+run_mozilla gradle fenix:assembleRelease "${gradle_flags[@]}"
 outputs="$source_dir/objdir-frontend/gradle/build/mobile/android/fenix/app/outputs/apk/release"
 find "$outputs" -type f -name '*.apk' -print
 mapfile -t apks < <(find "$outputs" -type f -name "*$abi*.apk")
