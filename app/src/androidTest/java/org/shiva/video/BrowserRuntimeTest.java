@@ -376,6 +376,55 @@ public final class BrowserRuntimeTest {
         }
     }
 
+    @Test public void testReverseSearchCropMakesOriginalAndMirroredCopies() throws Exception {
+        android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        android.content.ContentResolver resolver=context.getContentResolver();
+        android.content.ContentValues values=new android.content.ContentValues();
+        values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,"SHIVA-crop-fixture.png");
+        values.put(android.provider.MediaStore.Images.Media.MIME_TYPE,"image/png");
+        Uri source=resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);
+        assertNotNull(source);
+        SearchImage full=null,cropped=null;
+        try{
+            android.graphics.Bitmap fixture=android.graphics.Bitmap.createBitmap(64,32,android.graphics.Bitmap.Config.ARGB_8888);
+            try(java.io.OutputStream output=resolver.openOutputStream(source)){
+                assertNotNull(output);
+                for(int y=0;y<32;y++)for(int x=0;x<64;x++){
+                    int gray=x<32?0:x<48?70:230;
+                    fixture.setPixel(x,y,android.graphics.Color.rgb(gray,gray,gray));
+                }
+                assertTrue(fixture.compress(android.graphics.Bitmap.CompressFormat.PNG,100,output));
+            }finally{fixture.recycle();}
+            full=SearchImage.prepare(context,source);
+            cropped=full.crop(context,new android.graphics.RectF(.5f,0,1,1));
+            assertEquals(32,cropped.width);
+            assertEquals(32,cropped.height);
+            assertEquals(64,full.width);
+            android.graphics.Bitmap original=cropped.preview(ReverseSearchPlan.Variant.ORIGINAL);
+            android.graphics.Bitmap mirror=cropped.preview(ReverseSearchPlan.Variant.MIRROR);
+            try{
+                assertNotNull(original);assertNotNull(mirror);
+                assertTrue(android.graphics.Color.red(original.getPixel(4,16))<100);
+                assertTrue(android.graphics.Color.red(original.getPixel(28,16))>200);
+                assertTrue(android.graphics.Color.red(mirror.getPixel(4,16))>200);
+                assertTrue(android.graphics.Color.red(mirror.getPixel(28,16))<100);
+            }finally{
+                if(original!=null)original.recycle();
+                if(mirror!=null)mirror.recycle();
+            }
+            try(InputStream input=resolver.openInputStream(source)){
+                assertNotNull(input);
+                android.graphics.Bitmap unchanged=android.graphics.BitmapFactory.decodeStream(input);
+                assertNotNull(unchanged);
+                try{assertEquals(64,unchanged.getWidth());}finally{unchanged.recycle();}
+            }
+        }finally{
+            if(cropped!=null)cropped.close();
+            if(full!=null)full.close();
+            resolver.delete(source,null,null);
+        }
+    }
+
     @Test public void testAuthorizedMp4RangeAndHlsDownload() throws Exception {
         android.os.Bundle arguments=InstrumentationRegistry.getArguments();
         byte[] der=android.util.Base64.decode(arguments.getString("shivaTlsCertificate"),android.util.Base64.DEFAULT);

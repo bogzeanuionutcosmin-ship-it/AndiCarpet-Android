@@ -24,6 +24,14 @@ public class ReverseSearchPlanTest {
         assertNull(ReverseSearchPlan.publicLink("content://org.shiva.video/"));
         assertEquals(ReverseSearchPlan.resultKey("https://EXAMPLE.org/a"),ReverseSearchPlan.resultKey("https://example.org/a"));
     }
+    @Test public void cropUsesDisplayedImageFractionsAndClampsEdges(){
+        assertArrayEquals(new int[]{10,5,20,10},ReverseSearchPlan.cropBounds(40,20,.25f,.25f,.75f,.75f));
+        assertArrayEquals(new int[]{0,0,40,20},ReverseSearchPlan.cropBounds(40,20,-.5f,-.5f,1.5f,1.5f));
+        assertThrows(IllegalArgumentException.class,()->ReverseSearchPlan.cropBounds(40,20,.5f,.5f,.5f,.9f));
+        assertThrows(IllegalArgumentException.class,()->ReverseSearchPlan.cropBounds(40,20,.5f,1.1f,.8f,1.5f));
+        assertThrows(IllegalArgumentException.class,()->ReverseSearchPlan.cropBounds(40,20,Float.NaN,0,1,1));
+    }
+
     @Test public void scalePreservesOrientationAndAvoidsUpsize(){
         assertArrayEquals(new int[]{2560,1280},ReverseSearchPlan.fit(6000,3000,2560));
         assertArrayEquals(new int[]{1280,2560},ReverseSearchPlan.fit(3000,6000,2560));

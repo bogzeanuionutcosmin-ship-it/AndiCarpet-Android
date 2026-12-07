@@ -3,6 +3,9 @@ package org.shiva.video;
 import android.app.*;
 import android.content.*;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -27,7 +30,7 @@ final class ReverseSearchPanel extends LinearLayout {
     private final ImageView[] previews=new ImageView[2];
     private final Bitmap[] bitmaps=new Bitmap[2];
     private final TextView photoLabel,status,accountStatus;
-    private final Button search,checksToggle;
+    private final Button search,checksToggle,crop;
     private final ImageButton clear,configure,verify;
     private final ProgressBar progress;
     private final Map<String,ResultRow> rows=new LinkedHashMap<>();
@@ -65,6 +68,8 @@ final class ReverseSearchPanel extends LinearLayout {
             col.addView(label(ReverseSearchPlan.Variant.values()[i].label,12,MUTED));
         }
         photoLabel=label("Nicio imagine selectată",13,MUTED);form.addView(photoLabel,spacing(-1,-2,6));
+        crop=button("Decupează imaginea",PANEL);
+        form.addView(crop,spacing(-1,dp(42),6));crop.setOnClickListener(v->chooseCrop());
         LinearLayout actions=new LinearLayout(a);form.addView(actions,spacing(-1,dp(44),6));
         Button pick=button("Alege poză",PANEL);UiIcons.withIcon(pick,R.drawable.ic_image);
         actions.addView(pick,new LayoutParams(0,-1,1));pick.setOnClickListener(v->choose());
@@ -106,17 +111,130 @@ final class ReverseSearchPanel extends LinearLayout {
                 if(!live(g)){if(value!=null)value.close();return;}
                 preparing=false;image=value;
                 if(image==null){status.setText("Imaginea nu a putut fi citită.");refresh();return;}
-                for(ReverseSearchPlan.Variant variant:ReverseSearchPlan.Variant.values()){
-                    int i=variant.ordinal();bitmaps[i]=image.preview(variant);previews[i].setImageBitmap(bitmaps[i]);
-                }
-                photoLabel.setText(image.width+" × "+image.height+" • două variante pregătite");
-                refresh();status.setText("Imagine pregătită.");
+                showPreparedImages();
+                status.setText("Imagine pregătită.");
                 if(visible)requestSearch();
             });
         });
     }
+    private void showPreparedImages(){
+        for(ReverseSearchPlan.Variant variant:ReverseSearchPlan.Variant.values()){
+            int i=variant.ordinal();
+            previews[i].setImageDrawable(null);
+            if(bitmaps[i]!=null)bitmaps[i].recycle();
+            bitmaps[i]=image.preview(variant);
+            previews[i].setImageBitmap(bitmaps[i]);
+        }
+        photoLabel.setText(image.width+" × "+image.height+" • două variante pregătite");
+        refresh();
+    }
+    private void chooseCrop(){
+        if(image==null||bitmaps[0]==null||preparing||busy||checkingAccount||closed||dialog!=null)return;
+        CropView view=new CropView(a,bitmaps[0]);
+        dialog=new AlertDialog.Builder(a).setTitle("Decupează imaginea")
+            .setMessage("Trasează un dreptunghi pe imagine. Poți redesena selecția.")
+            .setView(view).setNegativeButton("Anulează",null).setPositiveButton("Aplică",null).create();
+        AlertDialog current=dialog;
+        current.setOnDismissListener(d->dialog=null);
+        current.show();
+        Button apply=current.getButton(AlertDialog.BUTTON_POSITIVE);
+        apply.setEnabled(false);
+        view.changed=()->apply.setEnabled(view.selection()!=null);
+        apply.setOnClickListener(v->{
+            RectF selected=view.selection();
+            if(selected==null)return;
+            current.dismiss();
+            applyCrop(selected);
+        });
+    }
+    private void applyCrop(RectF fraction){
+        SearchImage source=image;
+        if(source==null||closed)return;
+        int g=++generation;
+        preparing=true;
+        status.setText("Decupez imaginea…");refresh();
+        job=worker.submit(()->{
+            SearchImage cropped=null;
+            try{cropped=source.crop(a.getApplicationContext(),fraction);}catch(Exception|OutOfMemoryError ignored){}
+            SearchImage value=cropped;
+            a.runOnUiThread(()->{
+                if(!live(g)){if(value!=null)value.close();return;}
+                preparing=false;
+                if(value==null){status.setText("Zona aleasă nu a putut fi decupată.");refresh();return;}
+                source.close();image=value;
+                results.removeAllViews();checks.removeAllViews();rows.clear();checksExpanded=false;updateChecks();
+                showPreparedImages();
+                status.setText("Decupaj pregătit pentru căutare.");
+            });
+        });
+    }
+    private static final class CropView extends View {
+        private final Bitmap image;
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+        private final RectF displayed=new RectF(),selected=new RectF();
+        private float startX,startY;
+        Runnable changed=()->{};
+        CropView(Context context,Bitmap image){
+            super(context);
+            this.image=image;
+            setContentDescription("Suprafața imaginii pentru decupare");
+        }
+        @Override protected void onMeasure(int widthSpec,int heightSpec){
+            int preferred=Math.round(260*getResources().getDisplayMetrics().density);
+            setMeasuredDimension(MeasureSpec.getSize(widthSpec),resolveSize(preferred,heightSpec));
+        }
+        @Override protected void onSizeChanged(int width,int height,int oldWidth,int oldHeight){
+            float scale=Math.min((float)width/image.getWidth(),(float)height/image.getHeight());
+            float w=image.getWidth()*scale,h=image.getHeight()*scale;
+            displayed.set((width-w)/2,(height-h)/2,(width+w)/2,(height+h)/2);
+            selected.setEmpty();
+            changed.run();
+        }
+        @Override protected void onDraw(Canvas canvas){
+            paint.setStyle(Paint.Style.FILL);paint.setColor(0xffffffff);
+            if(image.isRecycled())return;
+            canvas.drawBitmap(image,null,displayed,paint);
+            if(selected.isEmpty())return;
+            paint.setColor(0x88000000);
+            canvas.drawRect(displayed.left,displayed.top,displayed.right,selected.top,paint);
+            canvas.drawRect(displayed.left,selected.bottom,displayed.right,displayed.bottom,paint);
+            canvas.drawRect(displayed.left,selected.top,selected.left,selected.bottom,paint);
+            canvas.drawRect(selected.right,selected.top,displayed.right,selected.bottom,paint);
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2);paint.setColor(0xffffffff);
+            canvas.drawRect(selected,paint);
+        }
+        RectF selection(){
+            if(selected.width()<8||selected.height()<8||displayed.isEmpty())return null;
+            return new RectF((selected.left-displayed.left)/displayed.width(),(selected.top-displayed.top)/displayed.height(),
+                (selected.right-displayed.left)/displayed.width(),(selected.bottom-displayed.top)/displayed.height());
+        }
+        @Override public boolean onTouchEvent(MotionEvent event){
+            float x=event.getX(),y=event.getY();
+            switch(event.getActionMasked()){
+                case MotionEvent.ACTION_DOWN:
+                    if(!displayed.contains(x,y))return false;
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    startX=x;startY=y;selected.setEmpty();
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                case MotionEvent.ACTION_UP:
+                    x=Math.max(displayed.left,Math.min(displayed.right,x));
+                    y=Math.max(displayed.top,Math.min(displayed.bottom,y));
+                    selected.set(Math.min(startX,x),Math.min(startY,y),Math.max(startX,x),Math.max(startY,y));
+                    if(event.getActionMasked()==MotionEvent.ACTION_UP)performClick();
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                    selected.setEmpty();
+                    break;
+                default:return false;
+            }
+            changed.run();invalidate();return true;
+        }
+        @Override public boolean performClick(){return super.performClick();}
+    }
     private void refresh(){
         search.setEnabled(image!=null&&!preparing&&!busy&&!checkingAccount);clear.setEnabled(image!=null||preparing||busy);
+        crop.setVisibility(image==null?GONE:VISIBLE);crop.setEnabled(search.isEnabled());
         configure.setEnabled(!preparing&&!busy&&!checkingAccount);
         boolean hasKey=false;
         try{hasKey=!secrets.read().isEmpty();UiIcons.setIcon(configure,R.drawable.ic_key,hasKey?"Modifică API":"Configurează API");}
@@ -134,7 +252,9 @@ final class ReverseSearchPanel extends LinearLayout {
         final String value=key;
         dialog=new AlertDialog.Builder(a).setTitle("Caută în toate automat")
             .setMessage("Trimite originalul și copia oglindită către SerpApi pentru căutarea de copii publice prin Google Lens și Bing? Se verifică întâi contul; urmează cel mult 4 căutări API și 2 încărcări, exclusiv în limitele gratuite lunare și orare. Creditele suplimentare sunt excluse. Nu trimite imagini private, intime sau confidențiale.")
-            .setPositiveButton("Caută",(d,i)->start(value)).setNegativeButton("Anulează",null).create();
+            .setPositiveButton("Caută",(d,i)->start(value))
+            .setNeutralButton("Decupează",(d,i)->post(this::chooseCrop))
+            .setNegativeButton("Anulează",null).create();
         dialog.setOnDismissListener(d->dialog=null);dialog.show();
     }
     private void configure(boolean thenSearch){

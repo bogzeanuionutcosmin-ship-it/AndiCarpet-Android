@@ -44,6 +44,17 @@ final class ReverseSearchPlan {
         return u.getHost().toLowerCase(Locale.ROOT)+(u.getRawPath()==null||u.getRawPath().isEmpty()?"/":u.getRawPath())+
             (u.getRawQuery()==null?"":"?"+u.getRawQuery());
     }
+    static int[] cropBounds(int width,int height,float left,float top,float right,float bottom){
+        if(width<=0||height<=0||!Float.isFinite(left)||!Float.isFinite(top)||
+                !Float.isFinite(right)||!Float.isFinite(bottom)||left>=right||top>=bottom)
+            throw new IllegalArgumentException("Invalid crop");
+        int x=(int)Math.floor(Math.max(0,Math.min(1,left))*width);
+        int y=(int)Math.floor(Math.max(0,Math.min(1,top))*height);
+        int endX=(int)Math.ceil(Math.max(0,Math.min(1,right))*width);
+        int endY=(int)Math.ceil(Math.max(0,Math.min(1,bottom))*height);
+        if(endX<=x||endY<=y)throw new IllegalArgumentException("Crop outside the image");
+        return new int[]{x,y,endX-x,endY-y};
+    }
     static int[] fit(int width,int height,int max){
         if(width<=0||height<=0||max<=0)throw new IllegalArgumentException("Invalid dimensions");
         double scale=Math.min(1.0,(double)max/Math.max(width,height));

@@ -69,6 +69,7 @@ run_test testRetryAfterProcessRestart
 timeout --kill-after=5s 30s adb -s emulator-5554 shell am force-stop org.shiva.video.debug
 timeout --kill-after=5s 30s adb -s emulator-5554 shell pm clear org.shiva.video.debug
 run_test testSmartLinkShowsPageChallenge
+run_test testReverseSearchCropMakesOriginalAndMirroredCopies
 
 # Direct MP4 and clear HLS VOD over a locally authorized HTTPS connection.
 fixture="$RUNNER_TEMP/shiva-android-media"

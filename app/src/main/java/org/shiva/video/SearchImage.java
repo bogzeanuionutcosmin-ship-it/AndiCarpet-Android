@@ -19,26 +19,46 @@ final class SearchImage {
     static SearchImage prepare(Context c,Uri source)throws IOException{
         if(source==null||!"content".equals(source.getScheme()))throw new IOException("Choose a local image");
         ImageDecoder.Source input=ImageDecoder.createSource(c.getContentResolver(),source);
-        Bitmap bitmap=null,flipped=null;
-        SearchImage result=null;
+        Bitmap bitmap=ImageDecoder.decodeBitmap(input,(decoder,info,sourceInfo)->{
+            int[] d=ReverseSearchPlan.fit(info.getSize().getWidth(),info.getSize().getHeight(),2560);
+            decoder.setTargetSize(d[0],d[1]);
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+        });
+        try{return cacheCopies(c,bitmap);}
+        finally{bitmap.recycle();}
+    }
+    SearchImage crop(Context context,RectF fraction)throws IOException{
+        Bitmap full=BitmapFactory.decodeFile(original.getAbsolutePath());
+        if(full==null)throw new IOException("Image unavailable");
+        Bitmap cropped=null;
         try{
-            bitmap=ImageDecoder.decodeBitmap(input,(decoder,info,s)->{
-                int[] d=ReverseSearchPlan.fit(info.getSize().getWidth(),info.getSize().getHeight(),2560);
-                decoder.setTargetSize(d[0],d[1]);decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-            });
-            String token=UUID.randomUUID().toString();
-            File dir=new File(new File(c.getCacheDir(),DIR),token);
-            if(!dir.mkdirs())throw new IOException("Cannot create image cache");
-            result=new SearchImage(token,dir,bitmap.getWidth(),bitmap.getHeight());
+            int[] bounds=ReverseSearchPlan.cropBounds(full.getWidth(),full.getHeight(),
+                fraction.left,fraction.top,fraction.right,fraction.bottom);
+            cropped=Bitmap.createBitmap(full,bounds[0],bounds[1],bounds[2],bounds[3]);
+            return cacheCopies(context,cropped);
+        }finally{
+            if(cropped!=null&&cropped!=full)cropped.recycle();
+            full.recycle();
+        }
+    }
+    private static SearchImage cacheCopies(Context c,Bitmap bitmap)throws IOException{
+        String token=UUID.randomUUID().toString();
+        File dir=new File(new File(c.getCacheDir(),DIR),token);
+        if(!dir.mkdirs())throw new IOException("Cannot create image cache");
+        SearchImage result=new SearchImage(token,dir,bitmap.getWidth(),bitmap.getHeight());
+        Bitmap flipped=null;
+        try{
             write(bitmap,result.original);
-            Matrix matrix=new Matrix();matrix.setScale(-1,1);
+            Matrix matrix=new Matrix();
+            matrix.setScale(-1,1);
             flipped=Bitmap.createBitmap(bitmap,0,0,bitmap.getWidth(),bitmap.getHeight(),matrix,false);
             write(flipped,result.mirror);
             return result;
-        }catch(IOException|RuntimeException e){if(result!=null)result.close();throw e;}
-        finally{
+        }catch(IOException|RuntimeException|OutOfMemoryError e){
+            result.close();
+            throw e;
+        }finally{
             if(flipped!=null&&flipped!=bitmap)flipped.recycle();
-            if(bitmap!=null)bitmap.recycle();
         }
     }
     private static void write(Bitmap image,File f)throws IOException{

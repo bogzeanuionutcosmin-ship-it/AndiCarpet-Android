@@ -241,3 +241,7 @@ Run 47796801768 generated both headers. The script's extra non-empty check for `
 ### Independent native APK and release lint jobs
 
 Run 47797860691 reached the Android Components release lint tasks and stopped before the signed preview could be retained. The GitHub job concluded as failed, and its visible output ends in lint without a compiler error. The x86_64 workflow now packages and retains the signed APK independently and runs Mozilla's release lint as a required job on the same commit. Android tests run against the retained APK and the full workflow requires both results. ARM64 packaging still waits for the full native workflow to succeed.
+
+### Optional reverse search crop
+
+The image search panel now lets the user draw a crop before sharing an image with a search provider. Cropping produces fresh original and mirrored JPEG copies in the app cache and keeps the selected source file intact. The usual free quota and upload consent checks still apply. The Android regression checks crop dimensions, mirrored pixels and source preservation using a local image.
