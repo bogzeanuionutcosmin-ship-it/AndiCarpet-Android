@@ -17,6 +17,7 @@ timeout --kill-after=3s 15s "$emulator_bin" -list-avds | grep -Fx shiva-runtime
 timeout --kill-after=5s 15s adb start-server
 "$emulator_bin" -avd shiva-runtime -port 5554 -accel on -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim > "$RUNNER_TEMP/shiva-runtime-emulator.log" 2>&1 &
 emulator_pid=$!
+fixture_pid=""
 cleanup() {
   local rc=$?
   if [[ "$rc" != 0 ]]; then
@@ -27,6 +28,7 @@ cleanup() {
     fi
     tail -100 "$RUNNER_TEMP/shiva-runtime-emulator.log" || true
   fi
+  if [[ -n "$fixture_pid" ]]; then kill "$fixture_pid" 2>/dev/null || true; fi
   timeout --kill-after=3s 10s adb -s emulator-5554 emu kill || true
   kill "$emulator_pid" 2>/dev/null || true
 }
@@ -67,6 +69,29 @@ run_test testRetryAfterProcessRestart
 timeout --kill-after=5s 30s adb -s emulator-5554 shell am force-stop org.shiva.video.debug
 timeout --kill-after=5s 30s adb -s emulator-5554 shell pm clear org.shiva.video.debug
 run_test testSmartLinkShowsPageChallenge
+
+# Direct MP4 and clear HLS VOD over a locally authorized HTTPS connection.
+fixture="$RUNNER_TEMP/shiva-android-media"
+bash tools/prepare-shiva-media-fixture.sh "$fixture"
+node tools/shiva-media-fixture.cjs "$fixture" "$fixture/events" > "$fixture/server.log" 2>&1 &
+fixture_pid=$!
+for _ in {1..20}; do
+  if grep -Fq 'SHIVA media TLS fixture ready' "$fixture/server.log"; then break; fi
+  sleep .5
+done
+grep -Fq 'SHIVA media TLS fixture ready' "$fixture/server.log"
+adb -s emulator-5554 reverse tcp:18082 tcp:18082
+certificate="$(openssl x509 -in "$fixture/leaf.pem" -outform DER | base64 -w0)"
+mp4_sha="$(sha256sum "$fixture/fixture.mp4" | awk '{print $1}')"
+hls_sha="$(sha256sum "$fixture/expected-hls.mp4" | awk '{print $1}')"
+timeout --kill-after=5s 240s adb -s emulator-5554 shell am instrument -w -r \
+  -e shivaTlsCertificate "$certificate" -e shivaMp4Sha "$mp4_sha" -e shivaHlsSha "$hls_sha" \
+  -e class "org.shiva.video.BrowserRuntimeTest#testAuthorizedMp4RangeAndHlsDownload" \
+  org.shiva.video.debug.test/androidx.test.runner.AndroidJUnitRunner | tee "$fixture/test.log"
+grep -F 'OK (1 test)' "$fixture/test.log"
+for request in 'mp4-cut' 'mp4-resumed' '/fixture.m3u8' '/init.mp4' '/segment0.m4s' '/segment1.m4s'; do
+  grep -Fx "$request" "$fixture/events"
+done
 
 # Opt-in stable publication: exercise the exact release APK with the installed stable app.
 if [[ -n "${SHIVA_BASELINE_APK:-}" ]]; then

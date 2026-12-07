@@ -8,6 +8,8 @@ previous="${3:?output path for previous stable APK required}"
 owner_repo='bogzeanuionutcosmin-ship-it/AndiCarpet-Android'
 package='org.shiva.video'
 apk_name='SHIVA-Video-Downloader.apk'
+# Verified from the original APK published as shiva-stable-1043 with Android apksig.
+stable_certificate='101d9a3407f7a1e089b0f4d3edfdd01e934fb8e681b75f152edc4966614fe8b8'
 asset_base="https://github.com/$owner_repo/releases/download/"
 build_tools="${ANDROID_HOME:?Android SDK required}/build-tools/35.0.0"
 
@@ -46,7 +48,7 @@ assert_identity "$previous" "$prev_version"
 assert_identity "$candidate" "$version"
 previous_signer="$(signer "$previous")"
 candidate_signer="$(signer "$candidate")"
-[[ "$previous_signer" =~ ^[[:xdigit:]]{64}$ && "$previous_signer" == "$candidate_signer" ]] || {
+[[ "$previous_signer" == "$stable_certificate" && "$candidate_signer" == "$stable_certificate" ]] || {
     echo 'Stable signing certificate differs from the installed update baseline.'
     exit 1
 }

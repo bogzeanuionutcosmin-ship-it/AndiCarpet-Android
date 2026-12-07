@@ -360,6 +360,69 @@ public final class BrowserRuntimeTest {
         }
     }
 
+    @Test public void testAuthorizedMp4RangeAndHlsDownload() throws Exception {
+        android.os.Bundle arguments=InstrumentationRegistry.getArguments();
+        byte[] der=android.util.Base64.decode(arguments.getString("shivaTlsCertificate"),android.util.Base64.DEFAULT);
+        java.security.cert.Certificate leaf=java.security.cert.CertificateFactory.getInstance("X.509")
+            .generateCertificate(new java.io.ByteArrayInputStream(der));
+        java.security.KeyStore trust=java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType());
+        trust.load(null,null);
+        trust.setCertificateEntry("disposable-media-fixture",leaf);
+        javax.net.ssl.TrustManagerFactory managers=javax.net.ssl.TrustManagerFactory.getInstance(
+            javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm());
+        managers.init(trust);
+        javax.net.ssl.SSLContext tls=javax.net.ssl.SSLContext.getInstance("TLS");
+        tls.init(null,managers.getTrustManagers(),null);
+        javax.net.ssl.SSLSocketFactory before=javax.net.ssl.HttpsURLConnection.getDefaultSSLSocketFactory();
+        android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        StreamDownloads streams=StreamDownloads.get(context);
+        String origin="https://127.0.0.1:18082";
+        String mp4=origin+"/fixture.mp4", hls=origin+"/fixture.m3u8";
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            // Instrumentation trusts only the disposable loopback certificate for this test.
+            // Hostname verification still runs, and the previous trust setup is restored.
+            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(tls.getSocketFactory());
+            CountDownLatch cookieReady=new CountDownLatch(1);
+            AtomicBoolean cookieSet=new AtomicBoolean();
+            scenario.onActivity(activity->CookieManager.getInstance().setCookie(origin,
+                "shiva_media=authorized; Secure; HttpOnly; Path=/",result->{
+                    cookieSet.set(Boolean.TRUE.equals(result));
+                    cookieReady.countDown();
+                }));
+            assertTrue("Fixture session cookie",cookieReady.await(10,TimeUnit.SECONDS)&&cookieSet.get());
+            String manifest="#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=480x270\nfixture.m3u8\n";
+            StreamManifest.Variant variant=StreamManifest.hls(hls,manifest).get(0);
+            scenario.onActivity(activity->{
+                assertTrue(streams.enqueueDirect(mp4,"SHIVA Android fixture",origin,
+                    "SHIVA authorized MP4 fixture","video/mp4",false,"media-fixture","mp4",origin));
+                assertTrue(streams.enqueue(variant,"SHIVA Android fixture",origin,false,"media-fixture","hls",origin));
+            });
+            StreamDownloads.Job direct=streams.snapshot().stream().filter(j->"SHIVA authorized MP4 fixture".equals(j.title))
+                .findFirst().orElseThrow(AssertionError::new);
+            StreamDownloads.Job segmented=streams.snapshot().stream().filter(j->j.title.startsWith("HLS · 270p"))
+                .findFirst().orElseThrow(AssertionError::new);
+            waitFor("MP4 and HLS transfers settle",()->!direct.active()&&!segmented.active());
+            verifyStoredMedia(context,direct,arguments.getString("shivaMp4Sha"));
+            verifyStoredMedia(context,segmented,arguments.getString("shivaHlsSha"));
+        }finally{
+            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(before);
+        }
+    }
+
+    private static void verifyStoredMedia(android.content.Context context,StreamDownloads.Job job,String expected) throws Exception {
+        assertEquals(job.title+" • "+job.error,"Finalizat",job.state);
+        assertEquals("video/mp4",job.mime);
+        java.security.MessageDigest sha=java.security.MessageDigest.getInstance("SHA-256");
+        try(InputStream input=context.getContentResolver().openInputStream(Uri.parse(job.uri))){
+            assertNotNull(input);
+            byte[] buffer=new byte[32768];int read;
+            while((read=input.read(buffer))!=-1)sha.update(buffer,0,read);
+        }
+        StringBuilder actual=new StringBuilder();
+        for(byte value:sha.digest())actual.append(String.format(java.util.Locale.ROOT,"%02x",value&255));
+        assertEquals(job.title,expected,actual.toString());
+    }
+
     private static final String RETRY_URL="https://127.0.0.1:9/shiva-retry.mp4?signature=synthetic-retry-token";
     private static final String RETRY_PAGE="https://shiva-runtime.invalid/retry-source";
     private static final String RETRY_TITLE="Runtime network failure fixture";

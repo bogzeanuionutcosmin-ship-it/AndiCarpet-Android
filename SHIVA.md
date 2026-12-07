@@ -211,3 +211,7 @@ Both normal and private browsers now honor the site's responsive viewport metada
 ### ARM64 packaging gate
 
 After the native x86_64 preview and its Android suite succeed, GitHub Actions rebuilds the exact tested commit for ARM64 using the pinned source cache. It verifies the preview signature and APK checksum and reads the actual AArch64 ELF headers for Gecko and the SHIVA MP3 encoder. The workflow retains only packaging evidence and uses the disposable preview key. This gate establishes ARM64 compilation and packaging. Functional behavior on an ARM64 phone and in-place production migration require independent validation.
+
+### Authorized media transfer regression
+
+The WebView Android suite uses a disposable loopback TLS fixture for authenticated MP4 and clear fragmented-MP4 HLS. The server requires the synthetic browser cookie. It cuts the first MP4 connection partway and accepts only a valid Range retry with the original validator. Android checks the completed MP4 and HLS files against the original SHA-256 digests, and CI checks the request sequence. The fixture transport and valid audio/video samples were verified locally. The Android test must pass before publication.

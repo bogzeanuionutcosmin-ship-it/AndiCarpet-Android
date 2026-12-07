@@ -2,7 +2,7 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-landscape-video.cjs', 'tools/test-page-translation.cjs', 'tools/test-shiva-android-runtime.sh', 'tools/verify-shiva-release.sh', 'tools/test-smart-link-status.cjs']
+    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-landscape-video.cjs', 'tools/test-page-translation.cjs', 'tools/test-shiva-android-runtime.sh', 'tools/verify-shiva-release.sh', 'tools/test-smart-link-status.cjs', 'tools/prepare-shiva-media-fixture.sh', 'tools/shiva-media-fixture.cjs']
   workflow_dispatch:
     inputs:
       publish:
@@ -61,7 +61,7 @@ jobs:
       - name: Install Linux emulator runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6
+          sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6 ffmpeg
       - name: Build privately signed APK
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         env:
@@ -110,7 +110,23 @@ jobs:
           set -euo pipefail
           VERSION=$((1000 + GITHUB_RUN_NUMBER))
           sha256sum --strict -c SHA256SUMS
-          gh release create "shiva-stable-$VERSION" SHIVA-Video-Downloader.apk SHA256SUMS \
-            --target "$GITHUB_SHA" --latest=false --title "SHIVA Video Downloader • $VERSION" \
+          TAG="shiva-stable-$VERSION"
+          DIGEST="sha256:$(cut -d' ' -f1 SHA256SUMS)"
+          gh release create "$TAG" SHIVA-Video-Downloader.apk SHA256SUMS \
+            --draft --target "$GITHUB_SHA" --latest=false --title "SHIVA Video Downloader • $VERSION" \
             --generate-notes --notes-start-tag "$PREVIOUS_TAG" \
             --notes "APK release: verified signature, ARM64 MP3 library, Android installation over $PREVIOUS_TAG, release launch and SHA-256."
+          ASSET_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/SHIVA-Video-Downloader.apk"
+          check_release() {
+            local state="$1"
+            jq -e --arg digest "$DIGEST" --arg url "$ASSET_URL" --argjson draft "$state" '
+              .draft == $draft and .prerelease == false and
+              any(.assets[]; .name == "SHA256SUMS") and
+              any(.assets[]; .name == "SHIVA-Video-Downloader.apk" and .digest == $digest and .browser_download_url == $url)
+            '
+          }
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -esc --arg tag "$TAG" '[.[][] | select(.tag_name == $tag and .draft)] | if length == 1 then .[0] else error("Expected one draft release") end' |
+            check_release true
+          gh release edit "$TAG" --draft=false --latest=false
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | check_release false
