@@ -2,7 +2,7 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-landscape-video.cjs', 'tools/test-page-translation.cjs', 'tools/test-shiva-android-runtime.sh', 'tools/verify-shiva-release.sh', 'tools/test-smart-link-status.cjs', 'tools/prepare-shiva-media-fixture.sh', 'tools/shiva-media-fixture.cjs']
+    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-landscape-video.cjs', 'tools/test-page-translation.cjs', 'tools/test-shiva-android-runtime.sh', 'tools/verify-shiva-release.sh', 'tools/test-smart-link-status.cjs', 'tools/prepare-shiva-media-fixture.sh', 'tools/shiva-media-fixture.cjs', 'tools/check-shiva-upgrade-state.py']
   workflow_dispatch:
     inputs:
       publish:
@@ -120,7 +120,7 @@ jobs:
           gh release create "$TAG" SHIVA-Video-Downloader.apk SHA256SUMS \
             --draft --target "$GITHUB_SHA" --latest=false --title "SHIVA Video Downloader • $VERSION" \
             --generate-notes --notes-start-tag "$PREVIOUS_TAG" \
-            --notes "APK release: verified signature, ARM64 MP3 library, Android installation over $PREVIOUS_TAG, release launch and SHA-256."
+            --notes "APK release: verified signature, ARM64 MP3 library, Android installation over $PREVIOUS_TAG, retained tab/bookmark/AdBlock setting, release launch and SHA-256."
           ASSET_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/SHIVA-Video-Downloader.apk"
           check_release() {
             local state="$1"

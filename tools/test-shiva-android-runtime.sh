@@ -110,9 +110,11 @@ if [[ -n "${SHIVA_BASELINE_APK:-}" ]]; then
   launch_stable
   first_installed="$(install_time)"
   test -n "$first_installed"
+  python3 tools/check-shiva-upgrade-state.py seed
   sha256sum --strict -c SHA256SUMS
   stable_adb install -r SHIVA-Video-Downloader.apk
   test "$(install_time)" = "$first_installed"
   launch_stable
+  python3 tools/check-shiva-upgrade-state.py verify
   echo 'PASS: signed release installed over the previous stable APK and launched'
 fi
