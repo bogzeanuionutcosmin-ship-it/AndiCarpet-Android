@@ -456,29 +456,47 @@ public class MainActivity extends Activity {
             }).setNegativeButton("Anulează",null).show();
     }
     private boolean smartLinksEnabled(){return settings.getBoolean(SmartLinkResolver.ENABLED,false);}
+    private boolean smartLinkPageVisible(PageRuntime tab,WebView view,String url){
+        return tab==current&&!tab.closed&&tab.view==view&&view!=null&&Objects.equals(view.getUrl(),url)&&
+            Objects.equals(tab.state.url,url)&&smartLinksEnabled()&&active&&!showingSearch&&!showingDownloads&&lockOverlay==null;
+    }
     private void showSmartLink(PageRuntime tab){
         if(tab==null||tab.closed||!smartLinksEnabled())return;
         String url=tab.state.url;
         WebView view=tab.view;
-        if(view!=null&&SmartLinkResolver.Provider.detect(url)!=null&&Objects.equals(view.getUrl(),url)){
+        if(SmartLinkResolver.Provider.detect(url)!=null&&smartLinkPageVisible(tab,view,url)){
             try(InputStream asset=getAssets().open("smart_link_status.js");ByteArrayOutputStream data=new ByteArrayOutputStream()){
                 byte[] buffer=new byte[4096];int read;
                 while((read=asset.read(buffer))!=-1)data.write(buffer,0,read);
-                String inspection=data.toString("UTF-8");
-                view.evaluateJavascript("(function(){"+inspection+"\nreturn shivaShortLinkStatus("+JSONObject.quote(url)+");})()",result->{
-                    if(tab==current&&!tab.closed&&tab.view==view&&Objects.equals(view.getUrl(),url)&&
-                            Objects.equals(tab.state.url,url)&&smartLinksEnabled()&&active&&lockOverlay==null)
-                        showSmartLinkDetails(tab,url,result);
+                String script="(function(){"+data.toString("UTF-8")+"\nreturn shivaShortLinkStatus("+JSONObject.quote(url)+");})()";
+                view.evaluateJavascript(script,result->{
+                    if(smartLinkPageVisible(tab,view,url))showSmartLinkDetails(tab,url,view,script,result);
                 });
                 return;
             }catch(IOException ignored){}
         }
-        showSmartLinkDetails(tab,url,null);
+        showSmartLinkDetails(tab,url,view,null,null);
     }
-    private void showSmartLinkDetails(PageRuntime tab,String url,String inspection){
+    private void showSmartLinkDetails(PageRuntime tab,String url,WebView view,String script,String inspection){
         String destination=tab.smartLink.destination(url);
+        AlertDialog.Builder details=new AlertDialog.Builder(this).setTitle("Smart Link Resolver")
+            .setMessage(tab.smartLink.status(url)).setNegativeButton("Închide",null)
+            .setNeutralButton("Istoric",(dialog,which)->showSmartLinkHistory());
+        if(destination!=null)details.setPositiveButton("Copiază linkul",(dialog,which)->{
+            if(tab==current&&tab.smartLink.destination(tab.state.url)!=null)copyPage();
+        });
+        else if(tab.guardNavigation&&SmartLinkResolver.Provider.detect(url)!=null&&!tab.smartLink.resolving())
+            details.setPositiveButton("Urmărește linkul",(dialog,which)->{
+                if(tab==current&&Objects.equals(tab.state.url,url))offerRedirectChain(tab,url);
+            });
+        AlertDialog dialog=details.show();
+        if(script!=null)updateSmartLinkDetails(tab,url,view,script,dialog,inspection,SystemClock.uptimeMillis()+600000);
+    }
+    private void updateSmartLinkDetails(PageRuntime tab,String url,WebView view,String script,AlertDialog dialog,
+                                        String inspection,long deadline){
+        if(!dialog.isShowing()||!smartLinkPageVisible(tab,view,url))return;
         String message=tab.smartLink.status(url);
-        boolean waiting=false;
+        boolean waiting=false,timing=false;
         if(inspection!=null){
             try{
                 JSONObject hints=new JSONObject(inspection);
@@ -489,6 +507,7 @@ public class MainActivity extends Activity {
                     message+="\nFinalizează verificarea CAPTCHA pe pagina serviciului.";
                 }else if(seconds>0&&seconds<=600){
                     waiting=true;
+                    timing=true;
                     message+="\nTimp afișat de pagină: "+seconds+" s.";
                 }else if(Arrays.asList("continue","next","get link","proceed").contains(action)){
                     waiting=true;
@@ -496,17 +515,13 @@ public class MainActivity extends Activity {
                 }
             }catch(JSONException ignored){}
         }
-        AlertDialog.Builder details=new AlertDialog.Builder(this).setTitle("Smart Link Resolver")
-            .setMessage(message).setNegativeButton("Închide",null)
-            .setNeutralButton("Istoric",(dialog,which)->showSmartLinkHistory());
-        if(destination!=null)details.setPositiveButton("Copiază linkul",(dialog,which)->{
-            if(tab==current&&tab.smartLink.destination(tab.state.url)!=null)copyPage();
-        });
-        else if(!waiting&&tab.guardNavigation&&SmartLinkResolver.Provider.detect(url)!=null&&!tab.smartLink.resolving())
-            details.setPositiveButton("Urmărește linkul",(dialog,which)->{
-                if(tab==current&&Objects.equals(tab.state.url,url))offerRedirectChain(tab,url);
-            });
-        details.show();
+        dialog.setMessage(message);
+        Button follow=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if(follow!=null&&tab.smartLink.destination(url)==null)follow.setEnabled(!waiting);
+        if(timing&&SystemClock.uptimeMillis()<deadline)handler.postDelayed(()->{
+            if(dialog.isShowing()&&smartLinkPageVisible(tab,view,url))
+                view.evaluateJavascript(script,result->updateSmartLinkDetails(tab,url,view,script,dialog,result,deadline));
+        },1000);
     }
     private void handleSmartLinkConnectionError(PageRuntime tab,WebView view,WebResourceRequest request,int error){
         String url=request.getUrl().toString();

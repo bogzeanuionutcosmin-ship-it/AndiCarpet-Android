@@ -202,20 +202,36 @@ public final class BrowserRuntimeTest {
             });
             waitFor("Smart Link fixture visible",()->"true".equals(javascript(scenario,
                 "location.href==='https://cutty.io/shiva-ui-fixture' && !!document.querySelector('.g-recaptcha')")));
-            scenario.onActivity(activity->{
-                Object tab=field(activity,"current",Object.class);
-                try{
-                    Method details=MainActivity.class.getDeclaredMethod("showSmartLink",tab.getClass());
-                    details.setAccessible(true);
-                    details.invoke(activity,tab);
-                }catch(ReflectiveOperationException error){throw new AssertionError(error);}
-            });
-            waitFor("Actual Smart Link dialog reports a CAPTCHA",()->{
-                android.view.accessibility.AccessibilityNodeInfo root=
-                    InstrumentationRegistry.getInstrumentation().getUiAutomation().getRootInActiveWindow();
-                return root!=null&&!root.findAccessibilityNodeInfosByText("Finalizează verificarea CAPTCHA").isEmpty();
-            });
+            showSmartLinkPanel(scenario);
+            waitFor("Actual Smart Link dialog reports a CAPTCHA",()->visibleAndroidText("Finalizează verificarea CAPTCHA"));
+            try(android.os.ParcelFileDescriptor ignored=
+                    InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand("input keyevent 4")){}
+            waitFor("Challenge dialog closed",()->!visibleAndroidText("Finalizează verificarea CAPTCHA"));
+            javascript(scenario,"document.querySelector('.g-recaptcha').remove()");
+            showSmartLinkPanel(scenario);
+            waitFor("Smart Link reports the current countdown",()->visibleAndroidText("Timp afișat de pagină: 10 s."));
+            javascript(scenario,"document.querySelector('[role=timer]').innerText='00:03'");
+            waitFor("Smart Link refreshes the countdown in the open dialog",()->visibleAndroidText("Timp afișat de pagină: 3 s."));
+            javascript(scenario,"document.querySelector('[role=timer]').innerText='00:00'");
+            waitFor("Smart Link reports the next control after the timer",()->visibleAndroidText("Buton găsit pe pagină: get link."));
         }
+    }
+
+    private static void showSmartLinkPanel(ActivityScenario<MainActivity> scenario){
+        scenario.onActivity(activity->{
+            Object tab=field(activity,"current",Object.class);
+            try{
+                Method details=MainActivity.class.getDeclaredMethod("showSmartLink",tab.getClass());
+                details.setAccessible(true);
+                details.invoke(activity,tab);
+            }catch(ReflectiveOperationException error){throw new AssertionError(error);}
+        });
+    }
+
+    private static boolean visibleAndroidText(String text){
+        android.view.accessibility.AccessibilityNodeInfo root=
+            InstrumentationRegistry.getInstrumentation().getUiAutomation().getRootInActiveWindow();
+        return root!=null&&!root.findAccessibilityNodeInfosByText(text).isEmpty();
     }
 
     /** CI clears only the debug application's data before this test. */
