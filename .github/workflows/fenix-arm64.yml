@@ -1,0 +1,54 @@
+name: SHIVA native ARM64 packaging verification
+on:
+  workflow_run:
+    workflows: ['SHIVA isolated non-debug authentication preview']
+    branches: [main]
+    types: [completed]
+permissions:
+  contents: read
+concurrency:
+  group: shiva-native-arm64-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+jobs:
+  verify-arm64:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Reserve space for the pinned Firefox build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/lib/android/sdk/ndk
+          df -h "$RUNNER_TEMP"
+      - name: Restore pinned public Firefox source
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/shiva-fenix-preview/.git
+          key: fenix-public-git-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('experiments/fenix-preview/prepare-source.sh') }}
+      - name: Build and verify signed non-debug ARM64 package
+        timeout-minutes: 65
+        run: bash experiments/fenix-preview/build.sh arm64-v8a
+      - name: Verify native ARM64 ELF headers and retain packaging evidence
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/shiva-preview-output"
+          sha256sum --strict -c SHA256SUMS
+          for component in libxul.so libshiva_mp3.so; do
+            unzip -p SHIVA-Browser-Preview-arm64-v8a.apk "lib/arm64-v8a/$component" > "$RUNNER_TEMP/$component"
+            report="$(LC_ALL=C readelf -h "$RUNNER_TEMP/$component")"
+            grep -E 'Class:[[:space:]]+ELF64$' <<< "$report"
+            grep -E 'Machine:[[:space:]]+AArch64$' <<< "$report"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SHIVA-ARM64-packaging-evidence
+          path: |
+            ${{ runner.temp }}/shiva-preview-output/SHA256SUMS
+            ${{ runner.temp }}/shiva-preview-output/badging.txt
+            ${{ runner.temp }}/shiva-preview-output/signature.txt
+            ${{ runner.temp }}/shiva-preview-output/SOURCE-NOTICE.txt
+          if-no-files-found: error
+          retention-days: 7
