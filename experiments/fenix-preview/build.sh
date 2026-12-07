@@ -39,6 +39,11 @@ bash "$repo/experiments/fenix-local-export/build-mp3.sh" "$source_dir" "$abi"
 # upstream machBuildFaster and machStagePackage dependencies for GeckoView.
 ./mach configure
 ./mach artifact install
+# The pinned root Gradle build reads buildid.h during configuration, before
+# the faster build task can generate it. Use Mozilla's own header targets.
+make -C objdir-frontend buildid.h source-repo.h
+test -s objdir-frontend/buildid.h
+test -s objdir-frontend/source-repo.h
 # Use the release variant, not debug or a debug variant made superficially non-debuggable.
 # Upstream's non-debug UI-test optimization switch is used only for this preview.
 ./mach gradle fenix:assembleRelease -PdisableDebugSigning -PdisableOptimization
