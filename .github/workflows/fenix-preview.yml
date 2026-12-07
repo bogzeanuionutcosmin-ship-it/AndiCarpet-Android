@@ -74,7 +74,7 @@ jobs:
         run: bash -n experiments/fenix-preview/build.sh
       - name: Build and verify signed non-debug x86_64 preview
         timeout-minutes: 65
-        run: bash experiments/fenix-preview/build.sh x86_64
+        run: bash experiments/fenix-preview/build.sh x86_64 apk
       # Persist the verified build before starting a fresh runner for Android
       # validation. Runner shutdown must not discard a 30-minute compilation.
       - name: Retain verified x86_64 emulator-only build
@@ -90,6 +90,26 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           compression-level: 0
+  lint-release:
+    needs: prepare-public-source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reserve space for the pinned Firefox build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell /usr/local/lib/android/sdk/ndk
+          df -h "$RUNNER_TEMP"
+      - name: Restore pinned public Firefox source
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/shiva-fenix-preview/.git
+          key: fenix-public-git-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('experiments/fenix-preview/prepare-source.sh') }}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run upstream Fenix release lint
+        run: bash experiments/fenix-preview/build.sh x86_64 lint
   emulator:
     needs: build-emulator-apk
     runs-on: ubuntu-24.04

@@ -3,6 +3,11 @@
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 abi="${1:?expected ABI}"
+mode="${2:-full}"
+case "$mode" in
+  full|apk|lint) ;;
+  *) echo 'Expected build mode: full, apk, or lint' >&2; exit 1 ;;
+esac
 case "$abi" in
   x86_64) target=x86_64 ;;
   arm64-v8a) target=aarch64 ;;
@@ -45,7 +50,18 @@ make -C objdir-frontend buildid.h source-repo.h
 test -s objdir-frontend/buildid.h
 # Use the release variant, not debug or a debug variant made superficially non-debuggable.
 # Upstream's non-debug UI-test optimization switch is used only for this preview.
-./mach gradle fenix:assembleRelease -PdisableDebugSigning -PdisableOptimization
+gradle_flags=(-PdisableDebugSigning -PdisableOptimization)
+case "$mode" in
+  lint)
+    ./mach gradle fenix:lintVitalRelease --max-workers=2 "${gradle_flags[@]}"
+    exit 0
+    ;;
+  apk)
+    # The x86_64 workflow requires a separate lint job on the same commit.
+    gradle_flags+=(-x :fenix:lintVitalRelease)
+    ;;
+esac
+./mach gradle fenix:assembleRelease "${gradle_flags[@]}"
 outputs="$source_dir/objdir-frontend/gradle/build/mobile/android/fenix/app/outputs/apk/release"
 find "$outputs" -type f -name '*.apk' -print
 mapfile -t apks < <(find "$outputs" -type f -name "*$abi*.apk")

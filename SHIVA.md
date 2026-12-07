@@ -237,3 +237,7 @@ The live job for 47790297248 reached release lint and logged an operation cancel
 Run 47795347596 installed the pinned Gecko artifacts but the release Gradle configuration stopped before compilation because `objdir-frontend/buildid.h` did not exist. The narrower build now generates `buildid.h` and `source-repo.h` with the pinned upstream Makefile targets before Gradle evaluates the project. Its Gradle dependency cache was retained.
 
 Run 47796801768 generated both headers. The script's extra non-empty check for `source-repo.h` then exited before Gradle. Mozilla's pinned generator can produce an empty source metadata header in this Git checkout, so the script now requires non-empty content only for `buildid.h`, the file Gradle reads.
+
+### Independent native APK and release lint jobs
+
+Run 47797860691 reached the Android Components release lint tasks and stopped before the signed preview could be retained. The GitHub job concluded as failed, and its visible output ends in lint without a compiler error. The x86_64 workflow now packages and retains the signed APK independently and runs Mozilla's release lint as a required job on the same commit. Android tests run against the retained APK and the full workflow requires both results. ARM64 packaging still waits for the full native workflow to succeed.
