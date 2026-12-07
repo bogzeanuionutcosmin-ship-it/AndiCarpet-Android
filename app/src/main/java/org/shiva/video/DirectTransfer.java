@@ -43,6 +43,7 @@ final class DirectTransfer {
         String validator=saved==null?null:saved.validator,target=saved==null?null:saved.target;
         long expected=saved==null?-1:saved.length;
         job.progressUnit="%";job.total=100;
+        job.directNetworkBytes=0;
         IOException last=null;
         for(int attempt=0;attempt<4;attempt++){
             job.checkpoint();if(attempt>0){job.state="Reîncercare "+attempt;for(int sec=0;sec<(1<<attempt);sec++){job.checkpoint();Thread.sleep(1000);}job.state="Se descarcă";}
@@ -77,8 +78,9 @@ final class DirectTransfer {
                         if(checkpoint!=null)checkpoint.save(e,target,expected);
                     }
                     out.seek(offset);byte[] b=new byte[65536];int n;job.bytes=offset;
+                    job.expectedBytes=expected;
                     try(InputStream in=c.getInputStream()){
-                        while((n=in.read(b))!=-1){job.checkpoint();out.write(b,0,n);job.bytes+=n;
+                        while((n=in.read(b))!=-1){job.checkpoint();out.write(b,0,n);job.bytes+=n;job.directNetworkBytes+=n;
                             if(expected>0)job.done=(int)Math.min(99,job.bytes*100.0/expected);}
                     }
                 }

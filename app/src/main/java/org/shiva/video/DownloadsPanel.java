@@ -26,6 +26,7 @@ final class DownloadsPanel extends LinearLayout {
     private final LinearLayout list;
     private final ScrollView scroll;
     private final TextView summary;
+    private final Map<String,TransferRate> rates=new HashMap<>();
     private boolean running,busy,closed;
     private String previous="";
     private final Runnable tick=new Runnable(){
@@ -44,7 +45,7 @@ final class DownloadsPanel extends LinearLayout {
         list=new LinearLayout(a);list.setOrientation(VERTICAL);scroll.addView(list,new ScrollView.LayoutParams(-1,-2));
     }
     void start(){if(closed)return;running=true;handler.removeCallbacks(tick);tick.run();}
-    void stop(){running=false;handler.removeCallbacks(tick);}
+    void stop(){running=false;handler.removeCallbacks(tick);rates.clear();}
     void close(){stop();closed=true;worker.shutdownNow();}
     private int dp(float x){return Math.round(x*getResources().getDisplayMetrics().density);}
     private TextView label(String t,int size,int color){TextView v=new TextView(a);v.setText(t);v.setTextSize(size);v.setTextColor(color);return v;}
@@ -89,20 +90,36 @@ final class DownloadsPanel extends LinearLayout {
         for(Item i:items){if(i.active())active++;else if(i.invalidContent()||i.status==DownloadManager.STATUS_FAILED)failed++;else if(i.status==DownloadManager.STATUS_SUCCESSFUL)done++;fingerprint.append(i.fingerprint()).append('\n');}
         List<StreamDownloads.Job> streamJobs=streams.snapshot();
         for(StreamDownloads.Job j:streamJobs){if(j.active())active++;else if(j.state.equals("Finalizat"))done++;else failed++;fingerprint.append(j.fingerprint()).append('\n');}
+        long now=SystemClock.elapsedRealtime();
+        Map<String,String> metrics=new LinkedHashMap<>();
+        for(Item i:items)if(i.status==DownloadManager.STATUS_RUNNING)
+            addMetrics("system:"+i.id,i.bytes,i.bytes,i.total,now,metrics);
+        for(StreamDownloads.Job j:streamJobs)if(j.state.equals("Se descarcă"))
+            addMetrics(j.id,j.directNetworkBytes<0?j.bytes:j.directNetworkBytes,j.bytes,j.expectedBytes,now,metrics);
+        rates.keySet().retainAll(metrics.keySet());
+        metrics.forEach((key,value)->fingerprint.append(key).append('|').append(value).append('\n'));
         summary.setText(active+" active • "+done+" finalizate • "+failed+" eșuate");
         String next=fingerprint.toString();
         if(next.equals(previous)&&list.getChildCount()>0)return;previous=next;
         int y=scroll.getScrollY();list.removeAllViews();
         if(items.isEmpty()&&streamJobs.isEmpty()){TextView empty=label("Nicio descărcare. Pornește un video sau ține apăsat pe o imagine timp de 2 secunde.",14,MUTED);empty.setPadding(dp(8),dp(20),dp(8),dp(20));list.addView(empty);return;}
-        for(StreamDownloads.Job j:streamJobs)renderStream(j);
-        for(Item i:items)renderItem(i);
+        for(StreamDownloads.Job j:streamJobs)renderStream(j,metrics.getOrDefault(j.id,""));
+        for(Item i:items)renderItem(i,metrics.getOrDefault("system:"+i.id,""));
         scroll.post(()->scroll.scrollTo(0,y));
     }
-    private void renderStream(StreamDownloads.Job j){
+    private void addMetrics(String key,long transferred,long progress,long total,long now,
+            Map<String,String> metrics){
+        long speed=rates.computeIfAbsent(key,unused->new TransferRate()).measure(transferred,now);
+        if(speed<=0){metrics.put(key,"");return;}
+        long remaining=TransferRate.remainingSeconds(progress,total,speed);
+        String eta=remaining<0?"":remaining<60?remaining+" s":(1+(remaining-1)/60)+" min";
+        metrics.put(key," · "+bytes(speed)+"/s"+(eta.isEmpty()?"":" · ~"+eta+" rămas"));
+    }
+    private void renderStream(StreamDownloads.Job j,String metrics){
         LinearLayout row=new LinearLayout(a);row.setOrientation(VERTICAL);row.setPadding(dp(12),dp(12),dp(12),dp(12));row.setBackground(rounded(PANEL));
         LayoutParams rp=new LayoutParams(-1,-2);rp.bottomMargin=dp(8);list.addView(row,rp);
         TextView name=label(j.title,15,LIGHT);name.setTypeface(null,Typeface.BOLD);row.addView(name);
-        TextView state=label(j.state+" · "+bytes(j.bytes),12,j.state.equals("Eșuat")?0xfffca5a5:j.state.equals("Finalizat")?0xff86efac:MUTED);row.addView(state);
+        TextView state=label(j.state+" · "+bytes(j.bytes)+metrics,12,j.state.equals("Eșuat")?0xfffca5a5:j.state.equals("Finalizat")?0xff86efac:MUTED);row.addView(state);
         if(j.active()){
             ProgressBar p=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);
             if(j.total<=0||j.state.equals("Se asamblează"))p.setIndeterminate(true);
@@ -141,12 +158,12 @@ final class DownloadsPanel extends LinearLayout {
             }
         }
     }
-    private void renderItem(Item i){
+    private void renderItem(Item i,String metrics){
         LinearLayout row=new LinearLayout(a);row.setOrientation(VERTICAL);row.setPadding(dp(12),dp(12),dp(12),dp(12));row.setBackground(rounded(PANEL));
         LayoutParams rp=new LayoutParams(-1,-2);rp.bottomMargin=dp(8);list.addView(row,rp);
         boolean image=(i.mime!=null&&i.mime.startsWith("image/"))||journal.kind(i.id).equals("Imagine");
         TextView name=label(i.title==null||i.title.isEmpty()?(image?"Imagine":"Video"):i.title,15,LIGHT);name.setTypeface(null,Typeface.BOLD);name.setMaxLines(2);row.addView(name);
-        TextView detail=label(state(i),12,(i.status==DownloadManager.STATUS_FAILED||i.invalidContent())?0xfffca5a5:i.status==DownloadManager.STATUS_SUCCESSFUL?0xff86efac:MUTED);
+        TextView detail=label(state(i)+metrics,12,(i.status==DownloadManager.STATUS_FAILED||i.invalidContent())?0xfffca5a5:i.status==DownloadManager.STATUS_SUCCESSFUL?0xff86efac:MUTED);
         detail.setPadding(0,dp(6),0,dp(6));row.addView(detail);
         if(i.active()){
             ProgressBar p=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);

@@ -27,6 +27,7 @@ final class StreamDownloads {
         boolean hasSourcePage(){return retrySource!=null&&!retrySource.page.isEmpty();}
         volatile String progressUnit="segmente";
         volatile long bytes;
+        volatile long directNetworkBytes=-1,expectedBytes=-1;
         volatile boolean paused,cancelled;
         boolean pauseAllowed,audioOnly;
         String sourceKey="",destination="";
