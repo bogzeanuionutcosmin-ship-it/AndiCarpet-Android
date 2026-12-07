@@ -63,7 +63,10 @@ final class StreamDownloads {
                 j.httpStatus=o.optInt("httpStatus",0);
                 String directId=o.optString("directWorkId");
                 if(DirectDownloadCheckpoint.validId(directId))j.directWorkId=directId;
-                j.resumeOnLaunch=o.optBoolean("resumeOnLaunch")||j.state.equals("Se descarcă")||j.state.startsWith("Reîncercare");
+                // The queue is persisted before I/O, so a held partial can still have
+                // the queued state when the process stopped without a shutdown callback.
+                j.resumeOnLaunch=o.optBoolean("resumeOnLaunch")||j.state.equals("În așteptare")||
+                    j.state.equals("Se descarcă")||j.state.startsWith("Reîncercare");
                 if(j.active()){j.state="Eșuat";j.error="Aplicația a fost închisă înainte de finalizare. Reîncearcă descărcarea.";}
                 if(!"Finalizat".equals(j.state)){
                     j.retryBlob=o.optString("retrySource","");
@@ -225,7 +228,7 @@ final class StreamDownloads {
         j.sourceKey=MediaLibrary.hash(uri+"|"+start+"|"+end+"|"+height+"|"+audioOnly);
         return submit(j,()->runExport(j,uri,title,start,end,height));
     }
-    synchronized void pause(Job j){if(jobs.contains(j)){j.togglePause();persist();}}
+    synchronized void pause(Job j){if(jobs.contains(j)){j.togglePause();persist(true);}}
     synchronized void cancel(Job j){
         if(!jobs.contains(j)||!j.active())return;j.cancel();if(j.task!=null)j.task.cancel(true);
         if(!j.directWorkInUse&&!j.directWorkId.isEmpty())removeTree(directWork(j));
