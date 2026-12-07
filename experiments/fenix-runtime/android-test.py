@@ -93,9 +93,52 @@ def wait_label(names, *, onboarding=False, press=False, timeout=90):
     raise AssertionError('Visible fixture controls not found: ' + ', '.join(names))
 
 
+class ScrollSearch:
+    """Search the real scroll viewport, including content above an initial offset."""
+    def __init__(self):
+        self.toward_start = True
+        self.last = None
+        self.stalled = 0
+
+    def step(self, tree):
+        areas = []
+        for node in tree.iter('node'):
+            if node.get('scrollable') != 'true' or node.get('package') != PACKAGE:
+                continue
+            bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+            if bounds:
+                x1,y1,x2,y2 = map(int,bounds.groups())
+                if x2>x1 and y2-y1>=80:
+                    areas.append((x1,y1,x2,y2,node))
+        if not areas:
+            return None
+        x1,y1,x2,y2,container = max(areas,key=lambda a:(a[2]-a[0])*(a[3]-a[1]))
+        # Compare actual visible label positions, not just the set of text:
+        # the same labels may remain visible during a partial scroll.
+        fingerprint = tuple((n.get('text',''),n.get('content-desc',''),n.get('bounds',''))
+                            for n in container.iter('node')
+                            if n.get('text') or n.get('content-desc'))
+        if fingerprint == self.last:
+            self.stalled += 1
+        else:
+            self.stalled = 0
+        self.last = fingerprint
+        if self.stalled >= 2:
+            self.toward_start = not self.toward_start
+            self.stalled = 0
+        x = (x1+x2)//2
+        upper = y1+int((y2-y1)*.28)
+        lower = y1+int((y2-y1)*.68)
+        # A downward finger gesture reveals earlier menu rows. Small gestures
+        # prevent skipping an entire short row on the compact 320x640 device.
+        start,end = (upper,lower) if self.toward_start else (lower,upper)
+        return x,start,x,end
+
+
 def scroll_to_label(names, *, timeout=40):
-    """Select a visible menu label, scrolling the real accessibility container if needed."""
+    """Select an exact visible label, searching in both scroll directions."""
     deadline = time.monotonic() + timeout
+    search = ScrollSearch()
     while time.monotonic() < deadline:
         try:
             tree = screen()
@@ -103,23 +146,13 @@ def scroll_to_label(names, *, timeout=40):
             if point:
                 tap(point)
                 return
-            areas = []
-            for node in tree.iter('node'):
-                if node.get('scrollable') != 'true' or node.get('package') != PACKAGE:
-                    continue
-                bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
-                if bounds:
-                    x1,y1,x2,y2 = map(int,bounds.groups())
-                    if x2>x1 and y2-y1>=80:
-                        areas.append((x1,y1,x2,y2))
-            if areas:
-                x1,y1,x2,y2 = max(areas,key=lambda a:(a[2]-a[0])*(a[3]-a[1]))
-                x=(x1+x2)//2
-                adb('shell','input','swipe',str(x),str(y1+int((y2-y1)*.86)),str(x),str(y1+int((y2-y1)*.2)),'400')
+            gesture = search.step(tree)
+            if gesture:
+                adb('shell','input','swipe',*(str(v) for v in gesture),'650')
         except (ET.ParseError, subprocess.SubprocessError):
             pass
         time.sleep(.5)
-    raise AssertionError('Menu label not found after scrolling: '+', '.join(names))
+    raise AssertionError('Menu label not found after bidirectional scrolling: '+', '.join(names))
 
 
 def events(path):

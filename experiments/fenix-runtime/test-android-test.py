@@ -35,6 +35,31 @@ class UI(unittest.TestCase):
         tree = ET.fromstring('<hierarchy><node text="Skip" bounds="[0,0][0,0]"/></hierarchy>')
         self.assertIsNone(module.target(tree, ('Skip',)))
 
+    def test_scroller_searches_earlier_rows_and_reverses_at_boundary(self):
+        tree = ET.fromstring(f'''<hierarchy>
+          <node package="{module.PACKAGE}" scrollable="true" bounds="[0,193][320,616]">
+            <node text="Find in page" bounds="[64,193][296,198]"/>
+            <node text="Settings" bounds="[64,570][296,594]"/>
+          </node>
+        </hierarchy>''')
+        search = module.ScrollSearch()
+        first = search.step(tree)
+        self.assertLess(first[1], first[3], 'Start by looking above the current scroll position')
+        self.assertLess(first[3]-first[1], 200, 'Do not skip short rows')
+        self.assertEqual(search.step(tree), first)
+        reverse = search.step(tree)
+        self.assertGreater(reverse[1], reverse[3], 'Reverse after a real boundary')
+        # Position changes reset the stalled count even when labels are unchanged.
+        tree.find('.//node[@text="Settings"]').set('bounds','[64,500][296,524]')
+        self.assertEqual(search.step(tree), reverse)
+        self.assertEqual(search.stalled, 0)
+    def test_scroller_does_not_swipe_other_app_or_tiny_header(self):
+        tree = ET.fromstring(f'''<hierarchy>
+          <node package="other" scrollable="true" bounds="[0,0][320,640]"/>
+          <node package="{module.PACKAGE}" scrollable="true" bounds="[0,80][320,116]"/>
+        </hierarchy>''')
+        self.assertIsNone(module.ScrollSearch().step(tree))
+
 
 if __name__ == '__main__':
     unittest.main()

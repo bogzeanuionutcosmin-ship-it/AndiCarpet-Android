@@ -1,0 +1,71 @@
+name: SHIVA retained native APK emulator retest
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/fenix-runtime-retest.yml', 'experiments/fenix-runtime/android-test.py', 'experiments/fenix-runtime/test-android-test.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: shiva-retained-native-retest-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      PREVIEW_RUN: '47765792502'
+      PREVIEW_SHA: 'd48348b484540d0cb8e827b129680fa9f83bbfe6'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require exact retained build and test-only changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIEW_RUN" --jq '.head_sha')" = "$PREVIEW_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIEW_RUN" --jq '.workflow_id')" = 443211324
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIEW_RUN/jobs" --jq '.jobs[] | select(.name == "build-emulator-apk") | .conclusion')" = success
+          git merge-base --is-ancestor "$PREVIEW_SHA" "$GITHUB_SHA"
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/fenix-runtime-retest.yml|SHIVA.md|experiments/fenix-runtime/android-test.py|experiments/fenix-runtime/test-android-test.py) ;;
+              *) echo "Refusing to test stale APK after application or fixture changes: $path"; exit 1 ;;
+            esac
+          done < <(git diff --name-only "$PREVIEW_SHA" "$GITHUB_SHA")
+          python3 experiments/fenix-runtime/test-android-test.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: SHIVA-Preview-x86_64-emulator-only
+          path: ${{ runner.temp }}/shiva-preview-output
+          run-id: ${{ env.PREVIEW_RUN }}
+          github-token: ${{ github.token }}
+      - name: Check exact transferred APK digest
+        run: |
+          cd "$RUNNER_TEMP/shiva-preview-output"
+          sha256sum --strict -c SHA256SUMS
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 emulator system-images;android-35;google_apis;x86_64"
+      - name: Install Linux emulator runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6 ffmpeg
+      - name: Run all native Android assertions on the exact retained APK
+        timeout-minutes: 25
+        run: |
+          export SHIVA_FENIX_PROBE_PACKAGE=org.shiva.video.browserpreview
+          export SHIVA_FENIX_PROBE_APK="$RUNNER_TEMP/shiva-preview-output/SHIVA-Browser-Preview-x86_64.apk"
+          export SHIVA_FENIX_MIGRATION_TEST_APK="$RUNNER_TEMP/shiva-preview-output/SHIVA-Migration-Emulator-Fixture.apk"
+          bash experiments/fenix-runtime/run-android.sh
