@@ -2,7 +2,7 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-landscape-video.cjs', 'tools/test-page-translation.cjs', 'tools/test-shiva-android-runtime.sh', 'tools/verify-shiva-release.sh']
+    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-landscape-video.cjs', 'tools/test-page-translation.cjs', 'tools/test-shiva-android-runtime.sh', 'tools/verify-shiva-release.sh', 'tools/test-smart-link-status.cjs']
   workflow_dispatch:
     inputs:
       publish:
@@ -53,6 +53,7 @@ jobs:
           node tools/test-landscape-video.cjs
           node --check app/src/main/assets/page_translation.js
           node tools/test-page-translation.cjs
+          node --test tools/test-smart-link-status.cjs
       - name: Test and compile
         run: gradle --no-daemon :app:testDebugUnitTest --stacktrace
       - name: Build debug runtime tests
@@ -96,7 +97,10 @@ jobs:
         timeout-minutes: 24
         env:
           SHIVA_BASELINE_APK: ${{ steps.baseline.outputs.apk }}
-        run: bash tools/test-shiva-android-runtime.sh
+          SHIVA_REQUIRE_UPGRADE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+        run: |
+          if [[ "$SHIVA_REQUIRE_UPGRADE" == true ]]; then test -f "$SHIVA_BASELINE_APK" || exit 1; fi
+          bash tools/test-shiva-android-runtime.sh
       - name: Publish SHIVA release
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         env:

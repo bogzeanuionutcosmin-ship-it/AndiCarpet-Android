@@ -64,6 +64,10 @@ run_test testRecordFailedDownloadSource
 timeout --kill-after=5s 30s adb -s emulator-5554 shell am force-stop org.shiva.video.debug
 run_test testRetryAfterProcessRestart
 
+timeout --kill-after=5s 30s adb -s emulator-5554 shell am force-stop org.shiva.video.debug
+timeout --kill-after=5s 30s adb -s emulator-5554 shell pm clear org.shiva.video.debug
+run_test testSmartLinkShowsPageChallenge
+
 # Opt-in stable publication: exercise the exact release APK with the installed stable app.
 if [[ -n "${SHIVA_BASELINE_APK:-}" ]]; then
   package=org.shiva.video

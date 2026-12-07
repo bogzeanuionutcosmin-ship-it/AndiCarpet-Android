@@ -10,7 +10,8 @@ final class BrowserHistory {
         Entry(String u,String t,long n){url=u;title=t;time=n;}
     }
     private final SharedPreferences prefs;
-    BrowserHistory(Context c){prefs=c.getSharedPreferences("browser_history",0);}
+    BrowserHistory(Context c){this(c,"browser_history");}
+    BrowserHistory(Context c,String name){prefs=c.getSharedPreferences(name,0);}
     synchronized List<Entry> list(){
         List<Entry> result=new ArrayList<>();
         try{JSONArray a=new JSONArray(prefs.getString("entries","[]"));

@@ -189,6 +189,35 @@ public final class BrowserRuntimeTest {
         }
     }
 
+    @Test public void testSmartLinkShowsPageChallenge() throws Exception {
+        String url="https://cutty.io/shiva-ui-fixture";
+        String html="<!doctype html><body><div class='g-recaptcha'>Synthetic challenge</div>"
+            +"<div role='timer'>00:10</div><button>Get Link</button></body>";
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            scenario.onActivity(activity->{
+                activity.getSharedPreferences("browser_settings",0).edit().putBoolean(SmartLinkResolver.ENABLED,true).apply();
+                Object tab=field(activity,"current",Object.class);
+                field(tab,"navigation",NavigationGuard.class).begin(url,true);
+                web(activity).loadDataWithBaseURL(url,html,"text/html","UTF-8",url);
+            });
+            waitFor("Smart Link fixture visible",()->"true".equals(javascript(scenario,
+                "location.href==='https://cutty.io/shiva-ui-fixture' && !!document.querySelector('.g-recaptcha')")));
+            scenario.onActivity(activity->{
+                Object tab=field(activity,"current",Object.class);
+                try{
+                    Method details=MainActivity.class.getDeclaredMethod("showSmartLink",tab.getClass());
+                    details.setAccessible(true);
+                    details.invoke(activity,tab);
+                }catch(ReflectiveOperationException error){throw new AssertionError(error);}
+            });
+            waitFor("Actual Smart Link dialog reports a CAPTCHA",()->{
+                android.view.accessibility.AccessibilityNodeInfo root=
+                    InstrumentationRegistry.getInstrumentation().getUiAutomation().getRootInActiveWindow();
+                return root!=null&&!root.findAccessibilityNodeInfosByText("Finalizează verificarea CAPTCHA").isEmpty();
+            });
+        }
+    }
+
     /** CI clears only the debug application's data before this test. */
     @Test public void testTabLifecycleAndCookiePersistence() throws Exception {
         CountDownLatch cookieReady=new CountDownLatch(1);

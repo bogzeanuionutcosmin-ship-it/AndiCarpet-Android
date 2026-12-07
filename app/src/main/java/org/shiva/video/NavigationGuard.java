@@ -89,7 +89,8 @@ final class NavigationGuard {
         }
         approved=url;clearTap();return true;
     }
-    private void stopRedirectChain(){chainStarted=-1;chainVisited.clear();}
+    boolean followingRedirects(){return chainStarted>=0;}
+    void stopRedirectChain(){chainStarted=-1;chainVisited.clear();}
     void begin(String url,boolean remember){
         stopRedirectChain();
         if(!BrowserSession.safeUrl(url))return;
