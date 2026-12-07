@@ -50,10 +50,31 @@ make -C objdir-frontend buildid.h source-repo.h
 test -s objdir-frontend/buildid.h
 # Use the release variant, not debug or a debug variant made superficially non-debuggable.
 # Upstream's non-debug UI-test optimization switch is used only for this preview.
+run_gradle() {
+  local log status
+  log="$(mktemp "$RUNNER_TEMP/fenix-gradle.XXXXXX")"
+  if ./mach gradle "$@" 2>&1 | tee "$log"; then
+    rm -f "$log"
+    return 0
+  else
+    status=$?
+  fi
+  if grep -Fq 'Received status code 429 from server: Too Many Requests' "$log" &&
+     grep -Fq 'https://repo.maven.apache.org/maven2/' "$log"; then
+    rm -f "$log"
+    echo 'Maven Central rate-limited a dependency request. Retrying Gradle once after 60 seconds.'
+    sleep 60
+    ./mach gradle "$@"
+  else
+    rm -f "$log"
+    return "$status"
+  fi
+}
+
 gradle_flags=(-PdisableDebugSigning -PdisableOptimization)
 case "$mode" in
   lint)
-    ./mach gradle fenix:lintVitalRelease --max-workers=2 "${gradle_flags[@]}"
+    run_gradle fenix:lintVitalRelease --max-workers=2 "${gradle_flags[@]}"
     exit 0
     ;;
   apk)
@@ -61,7 +82,7 @@ case "$mode" in
     gradle_flags+=(-x :fenix:lintVitalRelease)
     ;;
 esac
-./mach gradle fenix:assembleRelease "${gradle_flags[@]}"
+run_gradle fenix:assembleRelease "${gradle_flags[@]}"
 outputs="$source_dir/objdir-frontend/gradle/build/mobile/android/fenix/app/outputs/apk/release"
 find "$outputs" -type f -name '*.apk' -print
 mapfile -t apks < <(find "$outputs" -type f -name "*$abi*.apk")

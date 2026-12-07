@@ -70,6 +70,8 @@ jobs:
           path: ${{ runner.temp }}/shiva-fenix-preview/.git
           key: fenix-public-git-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('experiments/fenix-preview/prepare-source.sh') }}
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-cleanup: never
       - name: Check tooling before the release build
         run: bash -n experiments/fenix-preview/build.sh
       - name: Build and verify signed non-debug x86_64 preview
@@ -91,7 +93,7 @@ jobs:
           retention-days: 3
           compression-level: 0
   lint-release:
-    needs: prepare-public-source
+    needs: build-emulator-apk
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -108,6 +110,8 @@ jobs:
           path: ${{ runner.temp }}/shiva-fenix-preview/.git
           key: fenix-public-git-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('experiments/fenix-preview/prepare-source.sh') }}
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-cleanup: never
       - name: Run upstream Fenix release lint
         run: bash experiments/fenix-preview/build.sh x86_64 lint
   emulator:
