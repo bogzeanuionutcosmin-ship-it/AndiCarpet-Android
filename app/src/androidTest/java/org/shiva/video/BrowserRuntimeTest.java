@@ -517,13 +517,13 @@ public final class BrowserRuntimeTest {
         android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         StreamDownloads streams=StreamDownloads.get(context);
         javax.net.ssl.SSLSocketFactory before=javax.net.ssl.HttpsURLConnection.getDefaultSSLSocketFactory();
+        StreamDownloads.Job old=streams.snapshot().stream().filter(j->RESTART_TITLE.equals(j.title))
+            .findFirst().orElseThrow(AssertionError::new);
+        assertTrue("Recovered direct download can resume",old.retryable());
+        assertFalse("Persisted checkpoint identity",old.directWorkId.isEmpty());
+        javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(mediaFixtureTrust(arguments));
         try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
-            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(mediaFixtureTrust(arguments));
-            StreamDownloads.Job old=streams.snapshot().stream().filter(j->RESTART_TITLE.equals(j.title))
-                .findFirst().orElseThrow(AssertionError::new);
-            assertTrue("Recovered direct download can resume",old.retryable());
-            assertFalse("Persisted checkpoint identity",old.directWorkId.isEmpty());
-            scenario.onActivity(activity->assertTrue(streams.retry(old)));
+            waitFor("Opening SHIVA resumes the interrupted download",()->!streams.snapshot().contains(old));
             StreamDownloads.Job resumed=streams.snapshot().stream().filter(j->RESTART_TITLE.equals(j.title))
                 .findFirst().orElseThrow(AssertionError::new);
             assertEquals(old.directWorkId,resumed.directWorkId);

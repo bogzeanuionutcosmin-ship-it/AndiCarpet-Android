@@ -657,6 +657,7 @@ public class MainActivity extends Activity {
         AppLock.authenticate(this,"Deblochează SHIVA",()->{
             authenticating=false;lockNeeded=false;
             if(lockOverlay!=null){activityRoot.removeView(lockOverlay);lockOverlay=null;}
+            resumeInterruptedDownloads();
         },()->{authenticating=false;lockNeeded=true;});
     }
     private void toggleSiteCookies(){
@@ -1753,8 +1754,13 @@ public class MainActivity extends Activity {
             }else toast("Sursa este deja în coadă sau coada este plină.");
         }catch(Exception e){toast("Imaginea nu a putut fi adăugată.");}
     }
+    private void resumeInterruptedDownloads(){
+        if(active&&!destroying&&lockOverlay==null&&(!AppLock.enabled(this,"app")||!lockNeeded))
+            streamDownloads.resumeInterruptedDirect();
+    }
     @Override protected void onResume(){
         super.onResume();active=true;if(AppLock.enabled(this,"app")&&lockNeeded&&!authenticating)requestUnlock();
+        handler.post(this::resumeInterruptedDownloads);
         if(web!=null&&!showingDownloads&&!showingSearch)web.onResume();
         handler.removeCallbacks(scan);scan.run();if(updater!=null)updater.resume();if(showingDownloads&&downloadsPanel!=null)downloadsPanel.start();
     }

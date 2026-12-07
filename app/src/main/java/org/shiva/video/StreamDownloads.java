@@ -22,6 +22,7 @@ final class StreamDownloads {
         volatile DownloadRetrySource retrySource;
         String retryBlob="",directWorkId="";
         volatile boolean directWorkInUse;
+        boolean resumeOnLaunch;
         boolean retryable(){return !directWorkInUse&&"Eșuat".equals(state)&&retrySource!=null&&retrySource.canRetry(httpStatus);}
         boolean hasSourcePage(){return retrySource!=null&&!retrySource.page.isEmpty();}
         volatile String progressUnit="segmente";
@@ -61,6 +62,7 @@ final class StreamDownloads {
                 j.httpStatus=o.optInt("httpStatus",0);
                 String directId=o.optString("directWorkId");
                 if(DirectDownloadCheckpoint.validId(directId))j.directWorkId=directId;
+                j.resumeOnLaunch=o.optBoolean("resumeOnLaunch")||j.state.equals("Se descarcă")||j.state.startsWith("Reîncercare");
                 if(j.active()){j.state="Eșuat";j.error="Aplicația a fost închisă înainte de finalizare. Reîncearcă descărcarea.";}
                 if(!"Finalizat".equals(j.state)){
                     j.retryBlob=o.optString("retrySource","");
@@ -73,9 +75,13 @@ final class StreamDownloads {
         Set<String> retained=new HashSet<>();
         for(Job job:jobs){
             if(!"Eșuat".equals(job.state)||job.retryBlob.isEmpty()||job.directWorkId.isEmpty()||
-                    !DirectTransfer.retryable(job.httpStatus))continue;
+                    !DirectTransfer.retryable(job.httpStatus)){
+                job.resumeOnLaunch=false;
+                continue;
+            }
             File work=directWork(job);
             if(DirectDownloadCheckpoint.visiblePartial(work,new File(work,"input")))retained.add(job.directWorkId);
+            else job.resumeOnLaunch=false;
         }
         File dir=new File(c.getCacheDir(),"stream-work");File[] stale=dir.listFiles();
         if(stale!=null)for(File f:stale)if(!retained.contains(f.getName()))removeTree(f);
@@ -92,6 +98,7 @@ final class StreamDownloads {
             if(!j.retryBlob.isEmpty()){
                 o.put("retrySource",j.retryBlob);
                 if(!j.directWorkId.isEmpty())o.put("directWorkId",j.directWorkId);
+                if(j.resumeOnLaunch)o.put("resumeOnLaunch",true);
             }
             a.put(o);}catch(JSONException ignored){}
         SharedPreferences.Editor editor=history.edit().putString("history",a.toString());
@@ -182,6 +189,15 @@ final class StreamDownloads {
             job.directWorkId=old.cancelled||old.directWorkId.isEmpty()?job.id:old.directWorkId;
         }
         return submit(job,()->runRetry(job,source),old);
+    }
+    synchronized void resumeInterruptedDirect(){
+        for(Job job:new ArrayList<>(jobs)){
+            if(!job.resumeOnLaunch||!job.retryable()||!"DIRECT".equals(job.retrySource.kind))continue;
+            File work=directWork(job);
+            DirectDownloadCheckpoint checkpoint=new DirectDownloadCheckpoint(work,job.directWorkId,job.sourceKey);
+            if(checkpoint.load(new File(work,"input"))!=null)retry(job);
+            else job.resumeOnLaunch=false;
+        }
     }
     private void runRetry(Job job,DownloadRetrySource source){
         String ref=MediaSelection.origin(source.page);
