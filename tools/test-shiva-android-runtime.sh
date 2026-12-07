@@ -94,6 +94,18 @@ for request in 'mp4-cut' 'mp4-resumed' '/fixture.m3u8' '/init.mp4' '/segment0.m4
   grep -Fx "$request" "$fixture/events"
 done
 
+restart_sha="$(sha256sum "$fixture/restart.mp4" | awk '{print $1}')"
+for method in testSeedPartialForProcessRestart testResumePartialAfterProcessRestart; do
+  timeout --kill-after=5s 240s adb -s emulator-5554 shell am force-stop org.shiva.video.debug
+  timeout --kill-after=5s 240s adb -s emulator-5554 shell am instrument -w -r \
+    -e shivaTlsCertificate "$certificate" -e shivaRestartSha "$restart_sha" \
+    -e class "org.shiva.video.BrowserRuntimeTest#$method" \
+    org.shiva.video.debug.test/androidx.test.runner.AndroidJUnitRunner | tee "$fixture/$method.log"
+  grep -F 'OK (1 test)' "$fixture/$method.log"
+done
+test "$(grep -Fxc 'restart-partial' "$fixture/events")" = 1
+test "$(grep -Fxc 'restart-resumed' "$fixture/events")" = 1
+
 # Opt-in stable publication: exercise the exact release APK with the installed stable app.
 if [[ -n "${SHIVA_BASELINE_APK:-}" ]]; then
   package=org.shiva.video

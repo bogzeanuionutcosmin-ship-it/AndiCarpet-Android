@@ -20,8 +20,9 @@ final class StreamDownloads {
         // Tab identity is in-memory only; source recipes are persisted as authenticated ciphertext.
         String pageId="",pageKey="";
         volatile DownloadRetrySource retrySource;
-        String retryBlob="";
-        boolean retryable(){return "Eșuat".equals(state)&&retrySource!=null&&retrySource.canRetry(httpStatus);}
+        String retryBlob="",directWorkId="";
+        volatile boolean directWorkInUse;
+        boolean retryable(){return !directWorkInUse&&"Eșuat".equals(state)&&retrySource!=null&&retrySource.canRetry(httpStatus);}
         boolean hasSourcePage(){return retrySource!=null&&!retrySource.page.isEmpty();}
         volatile String progressUnit="segmente";
         volatile long bytes;
@@ -58,6 +59,8 @@ final class StreamDownloads {
                 j.state=o.getString("state");j.error=o.optString("error");j.uri=o.optString("uri");j.mime=o.optString("mime","video/mp4");j.bytes=o.optLong("bytes");
                 j.sourceKey=o.optString("sourceKey");j.done=o.optInt("done");j.total=o.optInt("total");j.progressUnit=o.optString("progressUnit","segmente");
                 j.httpStatus=o.optInt("httpStatus",0);
+                String directId=o.optString("directWorkId");
+                if(DirectDownloadCheckpoint.validId(directId))j.directWorkId=directId;
                 if(j.active()){j.state="Eșuat";j.error="Aplicația a fost închisă înainte de finalizare. Reîncearcă descărcarea.";}
                 if(!"Finalizat".equals(j.state)){
                     j.retryBlob=o.optString("retrySource","");
@@ -67,8 +70,15 @@ final class StreamDownloads {
                 jobs.add(j);
             }
         }catch(Exception ignored){}
+        Set<String> retained=new HashSet<>();
+        for(Job job:jobs){
+            if(!"Eșuat".equals(job.state)||job.retryBlob.isEmpty()||job.directWorkId.isEmpty()||
+                    !DirectTransfer.retryable(job.httpStatus))continue;
+            File work=directWork(job);
+            if(DirectDownloadCheckpoint.visiblePartial(work,new File(work,"input")))retained.add(job.directWorkId);
+        }
         File dir=new File(c.getCacheDir(),"stream-work");File[] stale=dir.listFiles();
-        if(stale!=null)for(File f:stale)removeTree(f);
+        if(stale!=null)for(File f:stale)if(!retained.contains(f.getName()))removeTree(f);
         persist();
     }
     synchronized List<Job> snapshot(){return new ArrayList<>(jobs);}
@@ -79,7 +89,10 @@ final class StreamDownloads {
             o.put("uri",j.uri);o.put("mime",j.mime);o.put("bytes",j.bytes);o.put("done",j.done);o.put("total",j.total);o.put("progressUnit",j.progressUnit);o.put("sourceKey",j.sourceKey);
             o.put("httpStatus",j.httpStatus);
             if("Finalizat".equals(j.state)){j.retrySource=null;j.retryBlob="";}
-            if(!j.retryBlob.isEmpty())o.put("retrySource",j.retryBlob);
+            if(!j.retryBlob.isEmpty()){
+                o.put("retrySource",j.retryBlob);
+                if(!j.directWorkId.isEmpty())o.put("directWorkId",j.directWorkId);
+            }
             a.put(o);}catch(JSONException ignored){}
         SharedPreferences.Editor editor=history.edit().putString("history",a.toString());
         if(sync)return editor.commit();editor.apply();return true;
@@ -112,7 +125,12 @@ final class StreamDownloads {
         catch(RejectedExecutionException full){
             jobs.remove(j);if(replacing!=null)jobs.add(previousIndex,replacing);persist(true);return false;
         }
-        while(jobs.size()>500&&!jobs.get(jobs.size()-1).active())jobs.remove(jobs.size()-1);
+        while(jobs.size()>500){
+            Job tail=jobs.get(jobs.size()-1);
+            if(tail.active()||tail.directWorkInUse)break;
+            jobs.remove(jobs.size()-1);
+            if(!tail.directWorkId.isEmpty())removeTree(directWork(tail));
+        }
         persist();return true;
     }
     synchronized boolean enqueue(StreamManifest.Variant v,String agent,String ref,boolean audioOnly,String pageId,String pageKey){
@@ -147,6 +165,7 @@ final class StreamDownloads {
         j.progressUnit="%";j.total=100;j.pauseAllowed=true;j.audioOnly=audioOnly;j.mime=mime;
         j.sourceKey=MediaLibrary.hash(url+"|"+audioOnly);j.pageId=pageId;j.pageKey=pageKey;
         attachRetry(j,()->DownloadRetrySource.direct(url,pageUrl,agent,title,mime,audioOnly));
+        if(!j.retryBlob.isEmpty())j.directWorkId=j.id;
         return submit(j,()->runDirect(j,url,agent,ref,title,mime));
     }
     synchronized boolean retry(Job old){
@@ -159,6 +178,9 @@ final class StreamDownloads {
         if("DIRECT".equals(source.kind)||"YOUTUBE".equals(source.kind)){job.progressUnit="%";job.total=100;}
         attachRetry(job,()->source);
         if(!old.retryBlob.isEmpty()&&job.retryBlob.isEmpty())return false;
+        if("DIRECT".equals(source.kind)&&!job.retryBlob.isEmpty()){
+            job.directWorkId=old.cancelled||old.directWorkId.isEmpty()?job.id:old.directWorkId;
+        }
         return submit(job,()->runRetry(job,source),old);
     }
     private void runRetry(Job job,DownloadRetrySource source){
@@ -189,6 +211,7 @@ final class StreamDownloads {
     synchronized void pause(Job j){if(jobs.contains(j)){j.togglePause();persist();}}
     synchronized void cancel(Job j){
         if(!jobs.contains(j)||!j.active())return;j.cancel();if(j.task!=null)j.task.cancel(true);
+        if(!j.directWorkInUse&&!j.directWorkId.isEmpty())removeTree(directWork(j));
         j.error="Anulat de utilizator.";j.state="Eșuat";executor.purge();persist();
     }
     synchronized void cancelAll(String reason){
@@ -212,11 +235,27 @@ final class StreamDownloads {
         File dir=new File(new File(context.getCacheDir(),"stream-work"),j.id);
         if(!dir.mkdirs()&&!dir.isDirectory())throw new IOException("Nu există spațiu pentru fișiere temporare.");return dir;
     }
+    private File directWork(Job j){
+        return new File(new File(context.getCacheDir(),"stream-work"),j.directWorkId);
+    }
     private void runDirect(Job j,String url,String agent,String ref,String name,String mime){
         File dir=null;
+        DirectDownloadCheckpoint checkpoint=null;
+        boolean downloaded=false;
+        j.directWorkInUse=true;
         try{
-            j.checkpoint();dir=work(j);File video=new File(dir,"input");
-            j.state="Se descarcă";DirectTransfer.download(url,agent,ref,video,j);DirectTransfer.validate(video,mime);
+            j.checkpoint();
+            if(j.directWorkId.isEmpty())dir=work(j);
+            else{
+                dir=directWork(j);
+                if(!dir.mkdirs()&&!dir.isDirectory())throw new IOException("Nu există spațiu pentru fișiere temporare.");
+                checkpoint=new DirectDownloadCheckpoint(dir,j.directWorkId,j.sourceKey);
+            }
+            File video=new File(dir,"input");
+            j.state="Se descarcă";
+            DirectTransfer.download(url,agent,ref,video,j,checkpoint);
+            downloaded=true;
+            DirectTransfer.validate(video,mime);
             j.checkpoint();File output=video;
             if(mime.startsWith("image/")){
                 android.graphics.BitmapFactory.Options opts=new android.graphics.BitmapFactory.Options();opts.inJustDecodeBounds=true;android.graphics.BitmapFactory.decodeFile(video.getPath(),opts);
@@ -225,7 +264,13 @@ final class StreamDownloads {
             if(j.audioOnly){j.pauseAllowed=false;j.state="Se convertește";output=new File(dir,"audio.mp3");Mp3Export.convert(video,output,j);DirectTransfer.validate(output,"audio/mpeg");name=baseName(name)+".mp3";mime="audio/mpeg";}
             publish(j,output,name,mime);
         }catch(Exception|LinkageError e){fail(j,"Fișier",url,e);}
-        finally{if(dir!=null)removeTree(dir);persist();}
+        finally{
+            boolean retain=checkpoint!=null&&!downloaded&&!j.cancelled&&DirectTransfer.retryable(j.httpStatus)&&
+                checkpoint.load(new File(dir,"input"))!=null;
+            if(dir!=null&&!retain)removeTree(dir);
+            j.directWorkInUse=false;
+            persist();
+        }
     }
     private void runExport(Job j,Uri uri,String name,long start,long end,int height){
         File dir=null;try{

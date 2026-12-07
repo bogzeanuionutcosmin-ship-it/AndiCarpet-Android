@@ -425,8 +425,7 @@ public final class BrowserRuntimeTest {
         }
     }
 
-    @Test public void testAuthorizedMp4RangeAndHlsDownload() throws Exception {
-        android.os.Bundle arguments=InstrumentationRegistry.getArguments();
+    private static javax.net.ssl.SSLSocketFactory mediaFixtureTrust(android.os.Bundle arguments) throws Exception {
         byte[] der=android.util.Base64.decode(arguments.getString("shivaTlsCertificate"),android.util.Base64.DEFAULT);
         java.security.cert.Certificate leaf=java.security.cert.CertificateFactory.getInstance("X.509")
             .generateCertificate(new java.io.ByteArrayInputStream(der));
@@ -438,6 +437,11 @@ public final class BrowserRuntimeTest {
         managers.init(trust);
         javax.net.ssl.SSLContext tls=javax.net.ssl.SSLContext.getInstance("TLS");
         tls.init(null,managers.getTrustManagers(),null);
+        return tls.getSocketFactory();
+    }
+
+    @Test public void testAuthorizedMp4RangeAndHlsDownload() throws Exception {
+        android.os.Bundle arguments=InstrumentationRegistry.getArguments();
         javax.net.ssl.SSLSocketFactory before=javax.net.ssl.HttpsURLConnection.getDefaultSSLSocketFactory();
         android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         StreamDownloads streams=StreamDownloads.get(context);
@@ -446,7 +450,7 @@ public final class BrowserRuntimeTest {
         try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
             // Instrumentation trusts only the disposable loopback certificate for this test.
             // Hostname verification still runs, and the previous trust setup is restored.
-            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(tls.getSocketFactory());
+            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(mediaFixtureTrust(arguments));
             CountDownLatch cookieReady=new CountDownLatch(1);
             AtomicBoolean cookieSet=new AtomicBoolean();
             scenario.onActivity(activity->CookieManager.getInstance().setCookie(origin,
@@ -469,6 +473,63 @@ public final class BrowserRuntimeTest {
             waitFor("MP4 and HLS transfers settle",()->!direct.active()&&!segmented.active());
             verifyStoredMedia(context,direct,arguments.getString("shivaMp4Sha"));
             verifyStoredMedia(context,segmented,arguments.getString("shivaHlsSha"));
+        }finally{
+            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(before);
+        }
+    }
+
+    private static final String RESTART_ORIGIN="https://127.0.0.1:18082";
+    private static final String RESTART_MEDIA=RESTART_ORIGIN+"/restart.mp4";
+    private static final String RESTART_TITLE="SHIVA Android restart fixture";
+
+    @Test public void testSeedPartialForProcessRestart() throws Exception {
+        android.os.Bundle arguments=InstrumentationRegistry.getArguments();
+        android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        StreamDownloads streams=StreamDownloads.get(context);
+        javax.net.ssl.SSLSocketFactory before=javax.net.ssl.HttpsURLConnection.getDefaultSSLSocketFactory();
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(mediaFixtureTrust(arguments));
+            CountDownLatch stored=new CountDownLatch(1);
+            AtomicBoolean accepted=new AtomicBoolean();
+            scenario.onActivity(activity->CookieManager.getInstance().setCookie(RESTART_ORIGIN,
+                "shiva_media=authorized; Secure; HttpOnly; Path=/; Max-Age=3600",result->{
+                    accepted.set(Boolean.TRUE.equals(result));
+                    stored.countDown();
+                }));
+            assertTrue(stored.await(10,TimeUnit.SECONDS)&&accepted.get());
+            CookieManager.getInstance().flush();
+            scenario.onActivity(activity->assertTrue(streams.enqueueDirect(RESTART_MEDIA,"SHIVA Android fixture",RESTART_ORIGIN,
+                RESTART_TITLE,"video/mp4",false,"restart-fixture","restart",RESTART_ORIGIN)));
+            StreamDownloads.Job job=streams.snapshot().stream().filter(j->RESTART_TITLE.equals(j.title))
+                .findFirst().orElseThrow(AssertionError::new);
+            java.io.File directory=new java.io.File(new java.io.File(context.getCacheDir(),"stream-work"),job.directWorkId);
+            DirectDownloadCheckpoint checkpoint=new DirectDownloadCheckpoint(directory,job.directWorkId,job.sourceKey);
+            java.io.File input=new java.io.File(directory,"input");
+            waitFor("Download is in progress with a durable checkpoint",()->job.bytes>16384&&checkpoint.load(input)!=null);
+            assertTrue(job.active());
+        }finally{
+            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(before);
+        }
+    }
+
+    @Test public void testResumePartialAfterProcessRestart() throws Exception {
+        android.os.Bundle arguments=InstrumentationRegistry.getArguments();
+        android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        StreamDownloads streams=StreamDownloads.get(context);
+        javax.net.ssl.SSLSocketFactory before=javax.net.ssl.HttpsURLConnection.getDefaultSSLSocketFactory();
+        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+            javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(mediaFixtureTrust(arguments));
+            StreamDownloads.Job old=streams.snapshot().stream().filter(j->RESTART_TITLE.equals(j.title))
+                .findFirst().orElseThrow(AssertionError::new);
+            assertTrue("Recovered direct download can resume",old.retryable());
+            assertFalse("Persisted checkpoint identity",old.directWorkId.isEmpty());
+            scenario.onActivity(activity->assertTrue(streams.retry(old)));
+            StreamDownloads.Job resumed=streams.snapshot().stream().filter(j->RESTART_TITLE.equals(j.title))
+                .findFirst().orElseThrow(AssertionError::new);
+            assertEquals(old.directWorkId,resumed.directWorkId);
+            assertNotEquals(old.id,resumed.id);
+            waitFor("Resumed download completes",()->!resumed.active());
+            verifyStoredMedia(context,resumed,arguments.getString("shivaRestartSha"));
         }finally{
             javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(before);
         }

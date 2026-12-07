@@ -23,17 +23,23 @@ final class RetrySourceVault {
         return g.generateKey();
     }
     static String seal(String jobId,DownloadRetrySource source)throws Exception{
-        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key(true));
-        cipher.updateAAD(jobId.getBytes(StandardCharsets.UTF_8));
-        return Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP)+":"+Base64.encodeToString(cipher.doFinal(source.encode()),Base64.NO_WRAP);
+        return sealBytes(jobId,source.encode());
     }
     static DownloadRetrySource open(String jobId,String blob)throws Exception{
+        return DownloadRetrySource.decode(openBytes(jobId,blob));
+    }
+    static String sealBytes(String purpose,byte[] payload)throws Exception{
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key(true));
+        cipher.updateAAD(purpose.getBytes(StandardCharsets.UTF_8));
+        return Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP)+":"+Base64.encodeToString(cipher.doFinal(payload),Base64.NO_WRAP);
+    }
+    static byte[] openBytes(String purpose,String blob)throws Exception{
         if(blob==null||blob.length()>350000)throw new IllegalArgumentException("Invalid retry ciphertext");
         String[] parts=blob.split(":",2);
         if(parts.length!=2)throw new IllegalArgumentException("Invalid retry ciphertext");
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,Base64.decode(parts[0],Base64.NO_WRAP)));
-        cipher.updateAAD(jobId.getBytes(StandardCharsets.UTF_8));
-        return DownloadRetrySource.decode(cipher.doFinal(Base64.decode(parts[1],Base64.NO_WRAP)));
+        cipher.updateAAD(purpose.getBytes(StandardCharsets.UTF_8));
+        return cipher.doFinal(Base64.decode(parts[1],Base64.NO_WRAP));
     }
 }

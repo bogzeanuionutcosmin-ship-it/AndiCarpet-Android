@@ -37,8 +37,12 @@ final class DirectTransfer {
         HttpURLConnection c=connect(url,agent,ref,0,null,"HEAD");
         try{return c.getResponseCode()==200?c.getContentLengthLong():-1;}finally{c.disconnect();}
     }
-    static void download(String url,String agent,String ref,File output,StreamDownloads.Job job)throws Exception{
-        String validator=null;long expected=-1;job.progressUnit="%";job.total=100;
+    static void download(String url,String agent,String ref,File output,StreamDownloads.Job job,
+                         DirectDownloadCheckpoint checkpoint)throws Exception{
+        DirectDownloadCheckpoint.State saved=checkpoint==null?null:checkpoint.load(output);
+        String validator=saved==null?null:saved.validator,target=saved==null?null:saved.target;
+        long expected=saved==null?-1:saved.length;
+        job.progressUnit="%";job.total=100;
         IOException last=null;
         for(int attempt=0;attempt<4;attempt++){
             job.checkpoint();if(attempt>0){job.state="Reîncercare "+attempt;for(int sec=0;sec<(1<<attempt);sec++){job.checkpoint();Thread.sleep(1000);}job.state="Se descarcă";}
@@ -46,20 +50,37 @@ final class DirectTransfer {
             HttpURLConnection c=null;
             try{
                 c=connect(url,agent,ref,offset,validator,"GET");int status=c.getResponseCode();
+                if(status==416&&offset>0){
+                    if(checkpoint!=null)checkpoint.clear();
+                    validator=null;target=null;expected=-1;
+                    throw new IOException("Serverul a refuzat octetul de reluare.");
+                }
                 if(status!=200&&status!=206)throw new StreamManifest.Unsupported("HTTP "+status+" • serverul nu oferă acces la fișier.",status);
                 String type=c.getContentType();if(type!=null&&(type.startsWith("text/")||type.contains("json")||type.contains("xml")))throw new StreamManifest.Unsupported("Serverul a returnat o pagină, nu un fișier media.");
                 String e=c.getHeaderField("ETag"),modified=c.getHeaderField("Last-Modified");
                 String next=e!=null&&!e.startsWith("W/")?e:modified;
                 long length=c.getContentLengthLong();
+                String finalTarget=MediaLibrary.hash(c.getURL().toExternalForm());
                 if(status==206){
                     long all=rangeTotal(c.getHeaderField("Content-Range"),offset);
-                    if(offset<=0||all<0||next==null||!next.equals(validator)||expected>=0&&all!=expected)throw new StreamManifest.Unsupported("Serverul a schimbat fișierul; reluare nesigură.");
+                    if(offset<=0||all<0||next==null||!next.equals(validator)||!finalTarget.equals(target)||expected>=0&&all!=expected){
+                        if(checkpoint!=null)checkpoint.clear();
+                        validator=null;target=null;expected=-1;
+                        throw new IOException("Sursa s-a schimbat. Descărcarea va porni de la început.");
+                    }
                     expected=all;
-                }else{offset=0;expected=length;validator=next;}
-                try(RandomAccessFile out=new RandomAccessFile(output,"rw");InputStream in=c.getInputStream()){
-                    if(offset==0)out.setLength(0);out.seek(offset);byte[] b=new byte[65536];int n;job.bytes=offset;
-                    while((n=in.read(b))!=-1){job.checkpoint();out.write(b,0,n);job.bytes+=n;
-                        if(expected>0)job.done=(int)Math.min(99,job.bytes*100.0/expected);}
+                }else{offset=0;expected=length;validator=next;target=finalTarget;}
+                try(RandomAccessFile out=new RandomAccessFile(output,"rw")){
+                    if(offset==0){
+                        if(checkpoint!=null)checkpoint.clear();
+                        out.setLength(0);
+                        if(checkpoint!=null)checkpoint.save(e,target,expected);
+                    }
+                    out.seek(offset);byte[] b=new byte[65536];int n;job.bytes=offset;
+                    try(InputStream in=c.getInputStream()){
+                        while((n=in.read(b))!=-1){job.checkpoint();out.write(b,0,n);job.bytes+=n;
+                            if(expected>0)job.done=(int)Math.min(99,job.bytes*100.0/expected);}
+                    }
                 }
                 if(output.length()==0||expected>=0&&output.length()!=expected)throw new IOException("Transfer incomplet.");
                 job.done=99;return;

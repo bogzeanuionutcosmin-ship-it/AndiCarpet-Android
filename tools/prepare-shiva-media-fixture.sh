@@ -11,6 +11,7 @@ ffmpeg -v error -y -f lavfi -i testsrc2=size=480x270:rate=24 -f lavfi -i sine=fr
     -c:a aac -movflags +faststart "$output/fixture.mp4"
 (
     cd "$output"
+    ffmpeg -v error -y -i fixture.mp4 -c copy -metadata title='SHIVA restart fixture' -movflags +faststart restart.mp4
     ffmpeg -v error -y -i fixture.mp4 -c copy -hls_time 1 -hls_segment_type fmp4 \
         -hls_list_size 0 -hls_segment_filename 'segment%d.m4s' fixture.m3u8
     test -s segment0.m4s
