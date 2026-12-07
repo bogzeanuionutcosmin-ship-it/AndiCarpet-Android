@@ -13,7 +13,7 @@ revision=33d569888c777e03a147c8318550602589eca55d
 tag=FIREFOX_161_0_1_RELEASE
 free_kb="$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')"
 ((free_kb >= 30*1024*1024)) || { echo 'Need >=30 GiB free disk space'; exit 1; }
-git clone --depth 30 --filter=blob:none --single-branch --branch "$tag" https://github.com/mozilla-firefox/firefox.git "$source_dir"
+bash "$repo/experiments/fenix-preview/prepare-source.sh"
 test "$(git -C "$source_dir" rev-parse HEAD)" = "$revision"
 cd "$source_dir"
 python3 "$repo/experiments/fenix-preview/patch-preview.py" "$source_dir" "$repo/app/src/main/res/drawable/shiva_mark.xml"
