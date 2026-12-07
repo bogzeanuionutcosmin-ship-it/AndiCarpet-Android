@@ -235,3 +235,5 @@ The live job for 47790297248 reached release lint and logged an operation cancel
 | Stable update feed | Current release is `shiva-stable-1043`. The downloaded baseline matched SHA-256 `ef8a3d9ff7ab6a675fcca986bcb79c493ec184563dfd6c14f0bb1765b6a892c3` and its Android signature verified. The updater has no new stable version to offer. |
 
 Run 47795347596 installed the pinned Gecko artifacts but the release Gradle configuration stopped before compilation because `objdir-frontend/buildid.h` did not exist. The narrower build now generates `buildid.h` and `source-repo.h` with the pinned upstream Makefile targets before Gradle evaluates the project. Its Gradle dependency cache was retained.
+
+Run 47796801768 generated both headers. The script's extra non-empty check for `source-repo.h` then exited before Gradle. Mozilla's pinned generator can produce an empty source metadata header in this Git checkout, so the script now requires non-empty content only for `buildid.h`, the file Gradle reads.
