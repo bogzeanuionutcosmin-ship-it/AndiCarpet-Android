@@ -206,7 +206,7 @@ Both normal and private browsers now honor the site's responsive viewport metada
 
 - Opt in from the main menu. The status panel recognizes known HTTPS shortener hosts, including Cutty.io, Linkvertise, LootLabs, ouo.io, ShrinkMe and AdFly. It can report visible verification widgets, recognizable countdowns and Continue, Next, Get Link or Proceed controls. It reads the current page locally after the user opens the panel.
 - Once the user authorizes the redirects, the existing browser navigation guard follows up to eight HTTPS GET redirects for up to 60 seconds in the same tab and cookie store. Authorization, ad-domain checks and the ban on replaying POST requests remain in force. A provider page can require the user to finish its own steps. The browser reports network/protocol failure and can copy a completed destination. Smart Link history persists eligible public URLs without query strings or fragments.
-- The provider registry is extensible. Current scope is the legacy WebView app. Automated provider interactions, a live countdown, connection recovery automation and a Fenix integration require further work. Local URL/state tests and DOM fixtures cover this implementation, and an Android test opens the real status dialog on a synthetic shortener page.
+- The provider registry is extensible. Current scope is the legacy WebView app. For a transient connection error, Smart Link retries the user-approved initial GET once after three seconds while the same tab remains active. A live countdown, provider-specific interactions and Fenix integration require further work. Local URL/state tests and DOM fixtures cover this implementation, and an Android test opens the real status dialog on a synthetic shortener page.
 
 ### ARM64 packaging gate
 

@@ -42,7 +42,10 @@ final class SmartLinkResolver {
     }
 
     private Provider provider;
+    private String initial;
     private String expected;
+    private Object retryTicket;
+    private boolean retried;
     private String destination;
     private String failure;
     private int hops;
@@ -55,7 +58,8 @@ final class SmartLinkResolver {
             return false;
         }
         expected = next;
-        hops = NavigationGuard.sameDocument(source, next) ? 0 : 1;
+        if (NavigationGuard.sameDocument(source, next)) initial = next;
+        hops = initial == null ? 1 : 0;
         return true;
     }
 
@@ -63,6 +67,29 @@ final class SmartLinkResolver {
         if (expected == null) return;
         expected = next;
         hops++;
+    }
+
+    Object deferTransientFailure(String url) {
+        if (retried || initial == null || !Objects.equals(initial, url) || !Objects.equals(expected, url)) return null;
+        failed(url, "Conexiune întreruptă. Reîncerc linkul aprobat.");
+        retryTicket = new Object();
+        return retryTicket;
+    }
+
+    boolean retry(Object ticket) {
+        if (ticket == null || ticket != retryTicket) return false;
+        retryTicket = null;
+        expected = initial;
+        retried = true;
+        failure = null;
+        return true;
+    }
+
+    void cancelRetry(Object ticket) {
+        if (ticket != null && ticket == retryTicket) {
+            retryTicket = null;
+            failure = "Conexiunea a eșuat. Redeschide linkul pentru a reîncerca.";
+        }
     }
 
     void failed(String url, String reason) {
@@ -82,13 +109,16 @@ final class SmartLinkResolver {
 
     void clear() {
         provider = null;
+        initial = null;
         expected = null;
+        retryTicket = null;
+        retried = false;
         destination = null;
         failure = null;
         hops = 0;
     }
 
-    boolean resolving() { return expected != null; }
+    boolean resolving() { return expected != null || retryTicket != null; }
     String destination(String currentUrl) { return Objects.equals(destination, currentUrl) ? destination : null; }
 
     String status(String currentUrl) {

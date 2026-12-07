@@ -32,6 +32,27 @@ public class SmartLinkResolverTest {
         assertNull(resolver.destination(FINAL));
     }
 
+    @Test public void retriesTheInitialGetOnceAndInvalidatesStaleRetries() {
+        SmartLinkResolver resolver = new SmartLinkResolver();
+        assertTrue(resolver.begin(SOURCE, SOURCE));
+        Object ticket = resolver.deferTransientFailure(SOURCE);
+        assertNotNull(ticket);
+        assertTrue(resolver.resolving());
+        assertTrue(resolver.retry(ticket));
+        assertNull(resolver.deferTransientFailure(SOURCE));
+        assertFalse(resolver.retry(ticket));
+
+        assertTrue(resolver.begin(SOURCE, SOURCE));
+        resolver.redirected(SECOND);
+        assertNull(resolver.deferTransientFailure(SECOND));
+        assertTrue(resolver.begin(SOURCE, SOURCE));
+        Object stale = resolver.deferTransientFailure(SOURCE);
+        assertNotNull(stale);
+        resolver.clear();
+        assertFalse(resolver.retry(stale));
+        assertFalse(resolver.resolving());
+    }
+
     @Test public void failureOrUnsafeTargetCannotBecomeACompletedResolution() {
         SmartLinkResolver resolver = new SmartLinkResolver();
         assertFalse(resolver.begin(SOURCE, "https://doubleclick.net/banner"));

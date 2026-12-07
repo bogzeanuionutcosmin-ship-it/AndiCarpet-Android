@@ -508,6 +508,29 @@ public class MainActivity extends Activity {
             });
         details.show();
     }
+    private void handleSmartLinkConnectionError(PageRuntime tab,WebView view,WebResourceRequest request,int error){
+        String url=request.getUrl().toString();
+        boolean transientError=error==WebViewClient.ERROR_CONNECT||error==WebViewClient.ERROR_TIMEOUT||
+            error==WebViewClient.ERROR_IO||error==WebViewClient.ERROR_HOST_LOOKUP;
+        Object retryTicket=transientError&&"GET".equals(request.getMethod()) ?
+            tab.smartLink.deferTransientFailure(url) : null;
+        if(retryTicket==null){
+            tab.smartLink.failed(url,"Conexiunea a eșuat. Redeschide linkul pentru a reîncerca.");
+            return;
+        }
+        handler.postDelayed(()->{
+            if(tab!=current||tab.closed||view!=tab.view||!active||showingSearch||showingDownloads||
+                    lockOverlay!=null||!smartLinksEnabled()||!tab.guardNavigation||
+                    !Objects.equals(tab.state.url,url)||!Objects.equals(tab.navigation.approved(),url)){
+                tab.smartLink.cancelRetry(retryTicket);
+                return;
+            }
+            if(!tab.smartLink.retry(retryTicket))return;
+            tab.navigation.begin(url,false);
+            if(tab.navigation.startRedirectChain(url,SystemClock.uptimeMillis()))loadApproved(tab,url);
+            else tab.smartLink.failed(url,"Redirecționarea necesită o nouă confirmare.");
+        },3000);
+    }
     private void showSmartLinkHistory(){
         List<BrowserHistory.Entry> entries=smartLinkHistory.list();
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Istoric Smart Link")
@@ -1207,7 +1230,8 @@ public class MainActivity extends Activity {
                 if(BrowserSession.safeUrl(url)&&(!page.guardNavigation||NavigationGuard.sameDocument(page.navigation.approved(),url)))scanMedia(page);
             }
             @Override public void onReceivedError(WebView w,WebResourceRequest request,WebResourceError error){
-                if(!page.closed&&w==page.view&&request.isForMainFrame())page.smartLink.failed(request.getUrl().toString(),"Conexiunea a eșuat. Redeschide linkul pentru a reîncerca.");
+                if(!page.closed&&w==page.view&&request.isForMainFrame()&&page.smartLink.resolving())
+                    handleSmartLinkConnectionError(page,w,request,error.getErrorCode());
                 if(!page.closed&&w==page.view&&request.isForMainFrame()&&page.reload!=null&&page.reload.started()){
                     finishReload(page,"Reîncărcare eșuată: eroare WebView "+error.getErrorCode()+".",true);
                 }
