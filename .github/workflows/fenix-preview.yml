@@ -2,10 +2,13 @@ name: SHIVA isolated non-debug authentication preview
 on:
   push:
     branches: [main]
-    paths: ['experiments/fenix-preview/**', 'experiments/fenix-integration/**', 'experiments/fenix-media/**', '.github/workflows/fenix-preview.yml']
+    paths: ['experiments/fenix-preview/**', 'experiments/fenix-integration/**', 'experiments/fenix-media/**', 'experiments/fenix-local-media/**', '.github/workflows/fenix-preview.yml']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: shiva-native-emulator-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build-emulator-apk:
     runs-on: ubuntu-24.04
@@ -23,6 +26,7 @@ jobs:
           bash experiments/fenix-integration/test-integration.sh
           node --test experiments/fenix-media/test-sources.cjs experiments/fenix-media/test-background.cjs
           python3 experiments/fenix-media/test-patch-media.py
+          python3 experiments/fenix-local-media/test-local-media.py
           bash -n experiments/fenix-integration/build-fixture.sh
       - name: Reserve space on disposable hosted runner
         run: |
@@ -49,7 +53,7 @@ jobs:
   emulator:
     needs: build-emulator-apk
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,7 +81,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6 ffmpeg
       - name: Verify native and simulated external-provider sign-in on non-debug preview
-        timeout-minutes: 18
+        timeout-minutes: 25
         run: |
           export SHIVA_FENIX_PROBE_PACKAGE=org.shiva.video.browserpreview
           export SHIVA_FENIX_PROBE_APK="$RUNNER_TEMP/shiva-preview-output/SHIVA-Browser-Preview-x86_64.apk"
