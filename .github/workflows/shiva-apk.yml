@@ -10,6 +10,11 @@ on:
         required: true
         type: boolean
         default: false
+      validate_signed:
+        description: "Test a privately signed candidate without publishing it"
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -63,7 +68,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6 ffmpeg
       - name: Build privately signed APK
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        if: github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.validate_signed)
         env:
           SHIVA_SIGNING_MASTER: ${{ secrets.SHIVA_SIGNING_MASTER }}
         run: |
@@ -85,7 +90,7 @@ jobs:
           gradle --no-daemon :app:assembleRelease --stacktrace
           cp app/build/outputs/apk/release/app-release.apk SHIVA-Video-Downloader.apk
       - name: Verify install identity against the previous stable APK
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        if: github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.validate_signed)
         id: baseline
         env:
           GH_TOKEN: ${{ github.token }}
@@ -97,7 +102,7 @@ jobs:
         timeout-minutes: 24
         env:
           SHIVA_BASELINE_APK: ${{ steps.baseline.outputs.apk }}
-          SHIVA_REQUIRE_UPGRADE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+          SHIVA_REQUIRE_UPGRADE: ${{ github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.validate_signed) }}
         run: |
           if [[ "$SHIVA_REQUIRE_UPGRADE" == true ]]; then test -f "$SHIVA_BASELINE_APK" || exit 1; fi
           bash tools/test-shiva-android-runtime.sh
