@@ -15,7 +15,7 @@ object ShivaMediaBridge {
     private const val ID = "shiva-media@shiva.invalid"
     private const val CHANNEL = "shiva_media"
     private val main = Handler(Looper.getMainLooper())
-    private var port: Port? = null
+    private var connectedPort: Port? = null
     private var pending: String? = null
     private var installed = false
 
@@ -25,18 +25,18 @@ object ShivaMediaBridge {
         val app = context.applicationContext
         engine.installBuiltInWebExtension(ID, "resource://android/assets/shiva-media/", onSuccess = { extension ->
             extension.registerBackgroundMessageHandler(CHANNEL, object : MessageHandler {
-                override fun onPortConnected(newPort: Port) { main.post { port = newPort } }
-                override fun onPortDisconnected(oldPort: Port) { main.post { if (port === oldPort) { port = null; pending = null } } }
-                override fun onPortMessage(message: Any, source: Port) {
+                override fun onPortConnected(port: Port) { main.post { connectedPort = port } }
+                override fun onPortDisconnected(port: Port) { main.post { if (connectedPort === port) { connectedPort = null; pending = null } } }
+                override fun onPortMessage(message: Any, port: Port) {
                     main.post {
-                        if (port !== source || message !is JSONObject || pending == null || message.optString("id") != pending) return@post
+                        if (connectedPort !== port || message !is JSONObject || pending == null || message.optString("id") != pending) return@post
                         pending = null
                         val count = message.optInt("count", 0).coerceIn(0, 256)
                         if (count == 0) toast(app, "Nu am găsit fișiere video directe declarate pe această pagină.")
                     }
                 }
             })
-        }, onError = { main.post { installed = false; port = null } })
+        }, onError = { main.post { installed = false; connectedPort = null } })
     }
 
     fun eligible(context: Context, url: String?): Boolean {
@@ -47,7 +47,7 @@ object ShivaMediaBridge {
 
     fun request(context: Context, page: String) {
         if (!eligible(context, page)) return
-        val connection = port ?: run { toast(context, "Selectorul se inițializează. Încearcă din nou."); return }
+        val connection = connectedPort ?: run { toast(context, "Selectorul se inițializează. Încearcă din nou."); return }
         val id = UUID.randomUUID().toString()
         pending = id
         try {

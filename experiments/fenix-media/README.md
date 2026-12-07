@@ -36,3 +36,8 @@ started; the two labels must appear in descending order, scanning must not
 fetch the video, and tapping 2160p must produce the exact SHA-256 file in the
 native browser's Downloads via its existing synthetic login. No real accounts
 or third-party media content are used. No APK is released to the owner.
+
+CI run `47721295949` reached Kotlin compilation and rejected three callback
+parameter-name warnings under upstream `-Werror`. Those overrides now match
+`MessageHandler` exactly and the connection field is separately named. Strict
+compilation remains enabled; local regressions pass again.
