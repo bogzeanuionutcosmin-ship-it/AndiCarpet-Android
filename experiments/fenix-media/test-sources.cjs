@@ -1,0 +1,26 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {collectShivaSources} = require('./extension/panel.js');
+const page = 'https://example.test/video';
+function source(src, height, label='') { return {dataset:{height}, getAttribute:k=>k==='src'?src:k==='label'?label:null}; }
+function video(sources, extra={}) {return {dataset:{},getAttribute:()=>null,hasAttribute:()=>false,querySelectorAll:()=>sources,mediaKeys:null,videoHeight:0,currentSrc:'',...extra};}
+function doc(videos, password=false, baseURI=page){return {querySelector:()=>password?{}:null,querySelectorAll:()=>videos,baseURI};}
+test('sort declared file resolutions before playback, group independent videos, deduplicate', () => {
+  const d=doc([video([source('/480.mp4','480'),source('/2160.mp4','2160'),source('/2160.mp4','2160'),source('/720.webm',null,'720p')]),video([source('/other.mp4','1080')])]);
+  const groups=collectShivaSources(d,page);
+  assert.deepEqual(groups.map(g=>g.map(v=>v.height)), [[2160,720,480],[1080]]);
+  assert.equal(groups[0][0].url,'https://example.test/2160.mp4');
+});
+test('does not invent an unknown maximum, reads current actual dimensions only for matching source',()=>{
+  const d=doc([video([source('/a.mp4',null),source('/b.mp4','99999')],{videoHeight:1080,currentSrc:'https://example.test/a.mp4'})]);
+  assert.deepEqual(collectShivaSources(d,page)[0].map(v=>v.height),[1080,0]);
+});
+test('cross-origin, credentials, blobs, streams, DRM, auth screens are excluded',()=>{
+  const d=doc([video([source('https://other.test/x.mp4','2160'),source('blob:https://example.test/1','1080'),source('/playlist.m3u8','1080'),source('/manifest.mpd','2160'),source('https://u:p@example.test/x.mp4','1080'),source('/x.mp4#secret','720')]),video([source('/drm.mp4','2160')],{mediaKeys:{}})]);
+  assert.deepEqual(collectShivaSources(d,page),[]);
+  const normal=doc([video([source('/one.mp4','1080')])]);
+  assert.deepEqual(collectShivaSources(normal,'https://example.test/oauth/callback'),[]);
+  assert.deepEqual(collectShivaSources(normal,'https://accounts.google.com/'),[]);
+  assert.deepEqual(collectShivaSources(doc([video([source('/a.mp4','720')])],true),page),[]);
+  assert.deepEqual(collectShivaSources(normal,'http://example.test/video'),[]);
+});

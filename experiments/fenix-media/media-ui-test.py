@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Disposable Fenix emulator: native menu, before-play selector, actual authenticated file."""
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import time
+import xml.etree.ElementTree as ET
+spec=importlib.util.spec_from_file_location('runtime',Path(__file__).parent.parent/'fenix-runtime/android-test.py')
+runtime=importlib.util.module_from_spec(spec);spec.loader.exec_module(runtime)
+assert runtime.PACKAGE=='org.shiva.video.browserpreview'
+assert os.environ.get('ANDROID_SERIAL')=='emulator-5554'
+work=Path(os.environ['RUNNER_TEMP'])/'fenix-runtime'
+events=work/'events.jsonl'
+try:
+    runtime.navigate('/selector')
+    runtime.wait_label(('Selector fixture active',), timeout=70)
+    mark=len(runtime.events(events))
+    runtime.wait_label(('Open menu','Menu','More options','Open menu button'),press=True,timeout=40)
+    runtime.wait_label(('Rezoluții video SHIVA',),press=True,timeout=30)
+    runtime.wait_label(('2160p · maxim declarat',),timeout=45)
+    tree=runtime.screen()
+    high=runtime.target(tree,('2160p · maxim declarat',));low=runtime.target(tree,('480p',))
+    assert high and low and high[1]<low[1], 'All declared qualities must appear highest first before Play'
+    assert not any(e['route'].startswith('/media/selector-') for e in runtime.events(events)[mark:]), 'Scan unexpectedly downloaded media'
+    runtime.tap(high)
+    runtime.FILE='shiva-selector-2160.mp4'
+    runtime.await_download(hashlib.sha256((work/'media/video-2160.mp4').read_bytes()).digest(),work)
+    runtime.await_event(events,'/media/selector-2160.mp4',True,after=mark)
+    assert not any(e['route']=='/media/selector-480.mp4' for e in runtime.events(events)[mark:]), 'Wrong resolution downloaded'
+    print('PASS: native SHIVA menu chooses the maximum declared quality before playback and downloads exact authenticated bytes',flush=True)
+    # Return to the ordinary signed-in page for the following migration/lock checks.
+    runtime.navigate('/watch');runtime.wait_label(('Fixture session active',),timeout=60)
+except Exception:
+    try: (work/'failure-ui.xml').write_text(ET.tostring(runtime.screen(),encoding='unicode'))
+    except Exception: pass
+    raise

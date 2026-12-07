@@ -18,6 +18,7 @@ test "$(git -C "$source_dir" rev-parse HEAD)" = "$revision"
 cd "$source_dir"
 python3 "$repo/experiments/fenix-preview/patch-preview.py" "$source_dir" "$repo/app/src/main/res/drawable/shiva_mark.xml"
 python3 "$repo/experiments/fenix-integration/patch-integration.py" "$source_dir"
+python3 "$repo/experiments/fenix-media/patch-media.py" "$source_dir"
 git diff --check
 ./mach --no-interactive bootstrap --application-choice=mobile_android_artifact_mode --no-agentic-tools
 # Mozilla's artifact-mode target switches the native engine ABI.
@@ -73,7 +74,7 @@ SHIVA source modifications and reproducible build instructions:
 https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/tree/${GITHUB_SHA:-$(git -C "$repo" rev-parse HEAD)}/experiments/fenix-preview
 The preview is independently named and is not an official Mozilla product.
 Standard upstream browser service and license notices remain in the source/application.
-Only explicit regular-tab/bookmark metadata import, stable-update integration, and the native UI lock gate are included.
+Only explicit regular-tab/bookmark metadata import, stable-update integration, the native UI lock gate, and direct-source resolution menu are included.
 No production browsing data, cookie transfer, media selector, gallery, or download manager migration is included.
 The source for the native SHIVA integration is at experiments/fenix-integration in the same commit.
 NOTICE

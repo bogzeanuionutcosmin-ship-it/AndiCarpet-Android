@@ -1,0 +1,27 @@
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+spec=importlib.util.spec_from_file_location('media_patch',Path(__file__).with_name('patch-media.py'))
+m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+class PatchTest(unittest.TestCase):
+    def fixture(self,root):
+        fenix=root/'mobile/android/fenix/app/src/main/java/org/mozilla/fenix'
+        (fenix/'components/menu/compose').mkdir(parents=True)
+        (fenix/'FenixApplication.kt').write_text(m.APP)
+        (fenix/'components/menu/compose/MainMenu.kt').write_text(m.PARAM+'\n'+m.MENU)
+        (fenix/'components/menu/MenuDialogFragment.kt').write_text(m.CALL)
+        return fenix
+    def test_exact_pinned_context_and_assets(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);fenix=self.fixture(root);m.patch(root)
+            self.assertIn(m.APP_NEW,(fenix/'FenixApplication.kt').read_text())
+            self.assertIn(m.CALL_NEW,(fenix/'components/menu/MenuDialogFragment.kt').read_text())
+            self.assertTrue((root/'mobile/android/fenix/app/src/main/assets/shiva-media/manifest.json').exists())
+            with self.assertRaises(ValueError): m.patch(root)
+    def test_context_mismatch_does_not_copy(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);fenix=self.fixture(root);(fenix/'components/menu/compose/MainMenu.kt').write_text('changed')
+            with self.assertRaises(ValueError): m.patch(root)
+            self.assertFalse((root/'mobile/android/fenix/app/src/main/assets/shiva-media').exists())
+if __name__=='__main__': unittest.main()

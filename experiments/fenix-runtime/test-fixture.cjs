@@ -15,12 +15,20 @@ test('standalone browser fixture requires persistent first-party session, serves
   try {
     assert.match(await (await fetch(base + '/watch')).text(), /Fixture signed out/);
     assert.equal((await fetch(base + '/media/video-2160.mp4')).status, 403);
+    assert.match(await (await fetch(base + '/selector')).text(), /Selector fixture signed out/);
+    assert.equal((await fetch(base + '/media/selector-2160.mp4')).status, 403);
     const login = await fetch(base + '/login', {method:'POST', redirect:'manual'});
     assert.equal(login.status, 303);
     assert.match(login.headers.get('set-cookie'), /Max-Age=3600; HttpOnly; SameSite=Lax/);
     const headers = {cookie: login.headers.get('set-cookie').split(';')[0]};
     assert.match(await (await fetch(base + '/watch', {headers})).text(), /target="_blank"/);
     assert.match(await (await fetch(base + '/second', {headers})).text(), /Fixture session active/);
+    const selector = await (await fetch(base + '/selector', {headers})).text();
+    assert.match(selector, /data-height="480"[\s\S]*data-height="2160"/);
+    const selected = await fetch(base + '/media/selector-2160.mp4', {headers});
+    assert.equal(selected.status, 200);
+    assert.match(selected.headers.get('content-disposition'), /shiva-selector-2160.mp4/);
+    assert.deepEqual(Buffer.from(await selected.arrayBuffer()), content);
     const file = await fetch(base + '/media/video-2160.mp4', {headers});
     assert.equal(file.status, 200);
     assert.match(file.headers.get('content-disposition'), /shiva-fenix-fixture-2160.mp4/);

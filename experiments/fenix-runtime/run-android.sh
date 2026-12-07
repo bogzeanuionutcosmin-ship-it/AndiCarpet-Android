@@ -81,6 +81,7 @@ grep -Fq 'Fenix fixture ready' "$work/fixture.log"
 adb reverse tcp:18080 tcp:18080
 SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-runtime/android-test.py "$work/events.jsonl" "$work/media/video-2160.mp4" "$work"
 if [[ -n "${SHIVA_FENIX_MIGRATION_TEST_APK:-}" ]]; then
+  SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-media/media-ui-test.py
   SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-integration/migration-ui-test.py
   fixture_instrument verify
   fixture_instrument lock

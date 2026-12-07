@@ -69,3 +69,5 @@ UI integration gate, not a complete security audit: native dialogs and other
 windows, notifications, widgets, secondary activities and external-entry
 surfaces still require explicit review before any protected-profile migration
 or stable release. Gallery/player lock parity is still outstanding.
+
+Stage 3 direct-file quality selection is documented in `../fenix-media/README.md`.

@@ -2,7 +2,7 @@ name: SHIVA isolated non-debug authentication preview
 on:
   push:
     branches: [main]
-    paths: ['experiments/fenix-preview/**', 'experiments/fenix-integration/**', '.github/workflows/fenix-preview.yml']
+    paths: ['experiments/fenix-preview/**', 'experiments/fenix-integration/**', 'experiments/fenix-media/**', '.github/workflows/fenix-preview.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,6 +21,8 @@ jobs:
           node --test experiments/fenix-runtime/test-fixture.cjs experiments/fenix-runtime/test-demo-sso.cjs
           bash -n experiments/fenix-preview/build.sh
           bash experiments/fenix-integration/test-integration.sh
+          node --test experiments/fenix-media/test-sources.cjs experiments/fenix-media/test-background.cjs
+          python3 experiments/fenix-media/test-patch-media.py
           bash -n experiments/fenix-integration/build-fixture.sh
       - name: Reserve space on disposable hosted runner
         run: |
