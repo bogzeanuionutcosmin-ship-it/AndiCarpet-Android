@@ -69,6 +69,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/shiva-fenix-preview/.git
           key: fenix-public-git-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('experiments/fenix-preview/prepare-source.sh') }}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check tooling before the release build
+        run: bash -n experiments/fenix-preview/build.sh
       - name: Build and verify signed non-debug x86_64 preview
         timeout-minutes: 65
         run: bash experiments/fenix-preview/build.sh x86_64

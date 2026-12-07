@@ -219,3 +219,7 @@ The WebView Android suite uses a disposable loopback TLS fixture for authenticat
 ### Native image search integration
 
 The regular-tab Fenix menu opens the existing native SHIVA public-copy search panel. It keeps the original and mirrored preparation, free-quota checks, deduplication, user consent and Android Keystore credential storage. The new Activity is unexported and honors the existing app and gallery locks. Results open through the same browser package. The emulator fixture opens the panel and returns to the same authenticated browser session without sending an image or contacting an external provider. This ports the local image picker and results UI. Fenix page-image long-press integration and crop UI require separate work.
+
+### Native build time and retained checks
+
+The live job for 47790297248 reached release lint and logged an operation cancellation again after roughly 22 minutes. The native build now configures the pinned source and installs its Gecko artifacts directly before the Fenix release Gradle target. This omits the redundant top-level build of unrelated Android examples and debug APKs. The release target still runs its upstream Gecko staging and lint dependencies. Gradle dependency caching is enabled for both native architecture workflows. The new path must pass the complete APK and Android gates.

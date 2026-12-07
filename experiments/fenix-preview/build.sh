@@ -34,7 +34,11 @@ test -n "$java_bin"
 export JAVA_HOME="$(dirname "$(dirname "$java_bin")")"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
 bash "$repo/experiments/fenix-local-export/build-mp3.sh" "$source_dir" "$abi"
-./mach build
+# Materialize the pinned Gecko artifacts without a full top-level build of
+# Android example apps and debug test APKs. The release Gradle task runs the
+# upstream machBuildFaster and machStagePackage dependencies for GeckoView.
+./mach configure
+./mach artifact install
 # Use the release variant, not debug or a debug variant made superficially non-debuggable.
 # Upstream's non-debug UI-test optimization switch is used only for this preview.
 ./mach gradle fenix:assembleRelease -PdisableDebugSigning -PdisableOptimization
