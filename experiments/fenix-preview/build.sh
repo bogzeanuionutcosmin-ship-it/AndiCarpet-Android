@@ -20,6 +20,7 @@ python3 "$repo/experiments/fenix-preview/patch-preview.py" "$source_dir" "$repo/
 python3 "$repo/experiments/fenix-integration/patch-integration.py" "$source_dir"
 python3 "$repo/experiments/fenix-media/patch-media.py" "$source_dir"
 python3 "$repo/experiments/fenix-local-media/patch-local-media.py" "$source_dir"
+python3 "$repo/experiments/fenix-image-search/patch-image-search.py" "$source_dir"
 python3 "$repo/experiments/fenix-download-retry/patch-retry.py" "$source_dir"
 python3 "$repo/experiments/fenix-local-export/patch-export.py" "$source_dir"
 git diff --check

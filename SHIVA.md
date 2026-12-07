@@ -215,3 +215,7 @@ After the native x86_64 preview and its Android suite succeed, GitHub Actions re
 ### Authorized media transfer regression
 
 The WebView Android suite uses a disposable loopback TLS fixture for authenticated MP4 and clear fragmented-MP4 HLS. The server requires the synthetic browser cookie. It cuts the first MP4 connection partway and accepts only a valid Range retry with the original validator. Android checks the completed MP4 and HLS files against the original SHA-256 digests, and CI checks the request sequence. The fixture transport and valid audio/video samples were verified locally. The Android test must pass before publication.
+
+### Native image search integration
+
+The regular-tab Fenix menu opens the existing native SHIVA public-copy search panel. It keeps the original and mirrored preparation, free-quota checks, deduplication, user consent and Android Keystore credential storage. The new Activity is unexported and honors the existing app and gallery locks. Results open through the same browser package. The emulator fixture opens the panel and returns to the same authenticated browser session without sending an image or contacting an external provider. This ports the local image picker and results UI. Fenix page-image long-press integration and crop UI require separate work.
