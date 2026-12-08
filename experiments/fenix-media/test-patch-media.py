@@ -25,7 +25,11 @@ class PatchTest(unittest.TestCase):
             toolbar = (fenix/'components/toolbar/BrowserToolbarMiddleware.kt').read_text()
             self.assertEqual(toolbar, m.ROUTE_NEW)
             self.assertNotIn('actionBrowserFragmentToMenuFragment', toolbar)
-            self.assertIn(m.FRAME_NEW, (fenix/'components/menu/compose/MainMenu.kt').read_text())
+            main_menu = (fenix/'components/menu/compose/MainMenu.kt').read_text()
+            self.assertIn(m.FRAME_NEW, main_menu)
+            # Pinned Compose imports testTag as a semantics property, not Modifier.testTag().
+            self.assertIn('testTag = "SHIVA_BROWSER_MENU_FIXED"', main_menu)
+            self.assertNotIn('.testTag("SHIVA_BROWSER_MENU_FIXED")', main_menu)
             self.assertIn(m.CALL_NEW, dialog)
             self.assertIn(m.CREATE_NEW, dialog)
             self.assertIn(m.START_NEW, dialog)

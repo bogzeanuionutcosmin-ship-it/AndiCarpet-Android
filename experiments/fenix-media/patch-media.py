@@ -29,7 +29,10 @@ ROUTE_NEW = """                    BrowserFragmentDirections.actionGlobalMenuDia
 FRAME = '    MenuFrame(\n        contentModifier ='
 FRAME_NEW = """    MenuFrame(
         modifier = if (accessPoint == MenuAccessPoint.Browser) {
-            Modifier.semantics { testTagsAsResourceId = true }.testTag("SHIVA_BROWSER_MENU_FIXED")
+            Modifier.semantics {
+                testTagsAsResourceId = true
+                testTag = "SHIVA_BROWSER_MENU_FIXED"
+            }
         } else {
             Modifier
         },
