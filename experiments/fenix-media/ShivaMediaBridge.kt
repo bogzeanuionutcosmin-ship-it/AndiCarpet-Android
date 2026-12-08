@@ -7,6 +7,7 @@ import android.widget.Toast
 import mozilla.components.concept.engine.Engine
 import mozilla.components.concept.engine.webextension.MessageHandler
 import mozilla.components.concept.engine.webextension.Port
+import mozilla.components.concept.engine.webextension.WebExtension
 import org.json.JSONObject
 import java.util.UUID
 
@@ -15,8 +16,8 @@ object ShivaMediaBridge {
     private const val ID = "shiva-media@shiva.invalid"
     private const val CHANNEL = "shiva_media"
     private val main = Handler(Looper.getMainLooper())
-    private var connectedPort: Port? = null
-    private data class Request(val id: String, val receive: (JSONObject?) -> Unit)
+    private var mediaExtension: WebExtension? = null
+    private data class Request(val id: String, val connection: Port, val receive: (JSONObject?) -> Unit)
 
     private var pending: Request? = null
     private var installed = false
@@ -25,28 +26,40 @@ object ShivaMediaBridge {
         if (installed) return
         installed = true
         engine.installBuiltInWebExtension(ID, "resource://android/assets/shiva-media/", onSuccess = { extension ->
+            mediaExtension = extension
             extension.registerBackgroundMessageHandler(CHANNEL, object : MessageHandler {
-                override fun onPortConnected(port: Port) { main.post { connectedPort = port } }
-                override fun onPortDisconnected(port: Port) {
-                    main.post {
-                        if (connectedPort === port) {
-                            connectedPort = null
-                            val request = pending
-                            pending = null
-                            request?.receive?.invoke(null)
-                        }
-                    }
+                override fun onPortConnected(port: Port) {
+                    main.post { discardStaleRequest(extension) }
                 }
+
+                override fun onPortDisconnected(port: Port) {
+                    main.post { discardStaleRequest(extension) }
+                }
+
                 override fun onPortMessage(message: Any, port: Port) {
                     main.post {
                         val request = pending ?: return@post
-                        if (connectedPort !== port || message !is JSONObject || message.optString("id") != request.id) return@post
+                        // GeckoWebExtension creates a fresh GeckoPort wrapper for each callback.
+                        // The registered extension's current background port is the stable reference.
+                        if (mediaExtension !== extension || port.name() != CHANNEL || port.engineSession != null ||
+                            extension.getConnectedPort(CHANNEL) !== request.connection ||
+                            message !is JSONObject || message.optString("id") != request.id
+                        ) return@post
                         pending = null
                         request.receive(message)
                     }
                 }
             })
-        }, onError = { main.post { installed = false; connectedPort = null } })
+        }, onError = { main.post { installed = false; mediaExtension = null } })
+    }
+
+    private fun discardStaleRequest(extension: WebExtension) {
+        if (mediaExtension !== extension) return
+        val request = pending ?: return
+        if (extension.getConnectedPort(CHANNEL) !== request.connection) {
+            pending = null
+            request.receive(null)
+        }
     }
 
     fun eligible(context: Context, url: String?): Boolean {
@@ -73,12 +86,12 @@ object ShivaMediaBridge {
     }
 
     private fun send(action: String, page: String, receive: (JSONObject?) -> Unit) {
-        val connection = connectedPort
+        val connection = mediaExtension?.getConnectedPort(CHANNEL)
         if (connection == null || pending != null) {
             receive(null)
             return
         }
-        val request = Request(UUID.randomUUID().toString(), receive)
+        val request = Request(UUID.randomUUID().toString(), connection, receive)
         pending = request
         try {
             connection.postMessage(JSONObject().put("action", action).put("id", request.id).put("page", page))

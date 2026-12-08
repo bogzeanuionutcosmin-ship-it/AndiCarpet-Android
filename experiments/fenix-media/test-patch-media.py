@@ -43,6 +43,13 @@ class PatchTest(unittest.TestCase):
             self.assertTrue((main/'assets/shiva-media/manifest.json').exists())
             self.assertTrue((main/'assets/shiva-media/smart_link_status.js').exists())
             self.assertTrue((main/'java/org/shiva/video/SmartLinkProvider.java').exists())
+            bridge = (main/'java/org/shiva/video/ShivaMediaBridge.kt').read_text()
+            # GeckoPort wrappers are recreated for every callback; never compare them directly.
+            self.assertIn('extension.getConnectedPort(CHANNEL) !== request.connection', bridge)
+            self.assertIn('message.optString("id") != request.id', bridge)
+            self.assertIn('port.engineSession != null', bridge)
+            self.assertNotIn('connectedPort !== port', bridge)
+            self.assertNotIn('connectedPort === port', bridge)
             self.assertTrue((main/'res/drawable/shiva_smart_link.xml').exists())
             self.assertEqual((main/'res/values/shiva_browser_menu_ids.xml').read_text(), m.MENU_IDS)
             with self.assertRaises(ValueError): m.patch(root)
