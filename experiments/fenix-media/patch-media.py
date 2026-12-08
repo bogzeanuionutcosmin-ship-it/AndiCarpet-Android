@@ -10,6 +10,30 @@ APP = '        initializeWebExtensionSupport()\n'
 APP_NEW = APP + '        org.shiva.video.ShivaMediaBridge.install(components.core.engine)\n'
 PARAM = '    moreSettingsSubmenu: @Composable () -> Unit,\n    extensionSubmenu: @Composable () -> Unit,\n) {\n    MenuFrame('
 PARAM_NEW = '    onShivaMediaClick: (() -> Unit)? = null,\n    onShivaSmartLink: (() -> Unit)? = null,\n    shivaSmartLinkEnabled: Boolean = false,\n    moreSettingsSubmenu: @Composable () -> Unit,\n    extensionSubmenu: @Composable () -> Unit,\n) {\n    MenuFrame('
+# Firefox 161 defaults to the newer, independently implemented MenuFragment.
+# SHIVA's integrated menu is MenuDialogFragment; route only the ordinary
+# browser toolbar there. Home and external/custom-tab routes remain upstream.
+ROUTE = """                    when (settings.isMenuCustomizationEnabled) {
+                        true ->
+                            BrowserFragmentDirections.actionBrowserFragmentToMenuFragment(
+                                accessPoint = MenuAccessPoint.Browser
+                            )
+                        else ->
+                            BrowserFragmentDirections.actionGlobalMenuDialogFragment(
+                                accesspoint = MenuAccessPoint.Browser
+                            )
+                    },"""
+ROUTE_NEW = """                    BrowserFragmentDirections.actionGlobalMenuDialogFragment(
+                        accesspoint = MenuAccessPoint.Browser
+                    ),"""
+FRAME = '    MenuFrame(\n        contentModifier ='
+FRAME_NEW = """    MenuFrame(
+        modifier = if (accessPoint == MenuAccessPoint.Browser) {
+            Modifier.semantics { testTagsAsResourceId = true }.testTag("SHIVA_BROWSER_MENU_FIXED")
+        } else {
+            Modifier
+        },
+        contentModifier ="""
 MENU = '        if (accessPoint == MenuAccessPoint.Browser) {\n            ToolsAndActionsMenuGroup('
 MENU_NEW = '''        if (accessPoint == MenuAccessPoint.Browser && onShivaMediaClick != null) {
             MenuGroup {
@@ -158,6 +182,7 @@ def patch(root):
     menu = fenix / 'components/menu/compose/MainMenu.kt'
     dialog = fenix / 'components/menu/MenuDialogFragment.kt'
     sheet = fenix / 'components/menu/compose/MenuDialogBottomSheet.kt'
+    toolbar = fenix / 'components/toolbar/BrowserToolbarMiddleware.kt'
     dialog_text = replace(dialog.read_text(), CALL, CALL_NEW)
     for old, new in ((DIALOG_IMPORT, DIALOG_IMPORT_NEW), (WINDOW_IMPORT, WINDOW_IMPORT_NEW),
                      (WINDOW_FEATURE_IMPORT, WINDOW_FEATURE_IMPORT_NEW), (CREATE, CREATE_NEW),
@@ -169,7 +194,8 @@ def patch(root):
     sheet_text = replace(sheet_text, SHEET_PARAM, '    allowSheetDrag: Boolean = true,\n' + SHEET_PARAM)
     sheet_text = replace(sheet_text, SHEET_MODIFIER, SHEET_MODIFIER_NEW)
     updates = [(application, replace(application.read_text(), APP, APP_NEW)),
-               (menu, replace(replace(menu.read_text(), PARAM, PARAM_NEW), MENU, MENU_NEW)),
+               (menu, replace(replace(replace(menu.read_text(), PARAM, PARAM_NEW), MENU, MENU_NEW), FRAME, FRAME_NEW)),
+               (toolbar, replace(toolbar.read_text(), ROUTE, ROUTE_NEW)),
                (dialog, dialog_text),
                (sheet, sheet_text)]
     legacy = LOCAL.parent.parent / 'app/src/main'

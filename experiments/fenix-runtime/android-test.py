@@ -126,21 +126,16 @@ def wait_label(names, *, onboarding=False, press=False, timeout=90):
 
 
 def browser_menu(tree):
-    for identifier in ('shiva_browser_menu', 'design_bottom_sheet'):
-        menu = tree.find(f'.//node[@resource-id="{PACKAGE}:id/{identifier}"]')
-        if menu is not None:
-            return menu
-    # Some Android versions omit an unimportant ComposeView node from the
-    # accessibility hierarchy. Require the exact native close handle and
-    # the application-owned scroll viewport, not a random page label.
-    close_handle = any(node.get('package') == PACKAGE and
-                       node.get('content-desc') == 'Close menu' and
-                       node.get('visible-to-user') != 'false'
-                       for node in tree.iter('node'))
-    known_row = target(tree, ('Bookmark page', 'Find in page', 'Settings',
-                              'Rezoluții video SHIVA', 'Galerie SHIVA'))
-    if close_handle and known_row and scroll_viewport(tree) is not None:
-        return tree
+    """Identify the integrated SHIVA menu, never the alternate upstream sheet."""
+    if tree.find(f'.//node[@resource-id="{PACKAGE}:id/design_bottom_sheet"]') is not None:
+        return None
+    ids = {PACKAGE + ':id/shiva_browser_menu',
+           'SHIVA_BROWSER_MENU_FIXED',
+           PACKAGE + ':id/SHIVA_BROWSER_MENU_FIXED'}
+    for node in tree.iter('node'):
+        if (node.get('package') == PACKAGE and node.get('resource-id') in ids
+                and node.get('visible-to-user') != 'false'):
+            return node
     return None
 
 
@@ -202,8 +197,12 @@ class ScrollSearch:
 def assert_browser_menu_scrolls():
     """Exercise both directions on the compact emulator and require the menu to stay open."""
     wait_label(('Close menu',), timeout=15)
-    menu = browser_menu(screen())
-    assert menu is not None, 'Browser bottom sheet has not opened'
+    tree = screen()
+    menu = browser_menu(tree)
+    ids = tuple(n.get('resource-id') for n in tree.iter('node') if n.get('resource-id'))
+    print(f'Browser menu accessibility IDs: {ids}', flush=True)
+    assert menu is not None, 'Integrated SHIVA fixed menu not opened; wrong native menu route or missing marker'
+    print(f'PASS: integrated SHIVA browser menu opened ({menu.get("resource-id")})', flush=True)
     viewport = scroll_viewport(menu)
     assert viewport is not None, 'Browser menu content has no scrollable viewport'
     moved = set()
@@ -219,7 +218,7 @@ def assert_browser_menu_scrolls():
         menu = browser_menu(tree)
         if menu is None:
             print(f'Menu missing; visible after: {viewport_labels(tree)}', flush=True)
-            raise AssertionError(f'Browser bottom sheet closed after scrolling toward {direction}')
+            raise AssertionError(f'Integrated SHIVA menu closed after scrolling toward {direction}')
         viewport = scroll_viewport(menu)
         assert viewport is not None, 'Browser menu lost its scrollable viewport after scrolling'
         after = viewport_labels(viewport[-1])
@@ -241,7 +240,7 @@ def scroll_to_label(names, *, in_browser_menu=False, timeout=40):
                 tree = browser_menu(tree)
                 if tree is None:
                     if menu_opened:
-                        raise AssertionError('Browser bottom sheet closed while searching for: ' + ', '.join(names))
+                        raise AssertionError('Integrated SHIVA menu closed while searching for: ' + ', '.join(names))
                     time.sleep(.5)
                     continue
                 menu_opened = True

@@ -100,7 +100,7 @@ class UI(unittest.TestCase):
         self.assertEqual(search.stalled, 0)
     def test_browser_menu_search_stops_if_gesture_closes_it(self):
         menu = ET.fromstring(f'''<hierarchy>
-          <node resource-id="{module.PACKAGE}:id/design_bottom_sheet">
+          <node package="{module.PACKAGE}" resource-id="{module.PACKAGE}:id/shiva_browser_menu">
             <node package="{module.PACKAGE}" scrollable="true" bounds="[0,193][320,616]"/>
           </node>
         </hierarchy>''')
@@ -111,30 +111,42 @@ class UI(unittest.TestCase):
               patch.object(module, 'swipe') as swipe,
               patch.object(module, 'tap') as tap,
               patch.object(module.time, 'sleep')):
-            with self.assertRaisesRegex(AssertionError, 'bottom sheet closed'):
+            with self.assertRaisesRegex(AssertionError, 'menu closed'):
                 module.scroll_to_label(('Downloads',), in_browser_menu=True)
         swipe.assert_called_once()
         tap.assert_not_called()
 
-    def test_browser_menu_detects_fixed_dialog_and_accessibility_fallback(self):
-        tree = ET.fromstring(f'''<hierarchy>
-            <node resource-id="{module.PACKAGE}:id/shiva_browser_menu" package="{module.PACKAGE}">
-                <node package="{module.PACKAGE}" scrollable="true" bounds="[0,180][320,616]"/>
+    def test_browser_menu_requires_fixed_dialog_identity(self):
+        for identifier in (module.PACKAGE + ':id/shiva_browser_menu', 'SHIVA_BROWSER_MENU_FIXED',
+                           module.PACKAGE + ':id/SHIVA_BROWSER_MENU_FIXED'):
+            tree = ET.fromstring(f'''<hierarchy>
+                <node resource-id="{identifier}" package="{module.PACKAGE}">
+                    <node package="{module.PACKAGE}" scrollable="true" bounds="[0,180][320,616]"/>
+                </node></hierarchy>''')
+            self.assertEqual(module.browser_menu(tree).get('resource-id'), identifier)
+            tree.find('.//node').set('package', 'other.app')
+            self.assertIsNone(module.browser_menu(tree))
+        stock = ET.fromstring(f'''<hierarchy>
+            <node package="{module.PACKAGE}" resource-id="{module.PACKAGE}:id/design_bottom_sheet">
+                <node package="{module.PACKAGE}" content-desc="Close menu"/>
+                <node package="{module.PACKAGE}" scrollable="true" bounds="[0,180][320,616]">
+                    <node text="Settings" bounds="[64,550][296,574]"/>
+                </node>
             </node></hierarchy>''')
-        self.assertEqual(module.browser_menu(tree).get('resource-id'), module.PACKAGE + ':id/shiva_browser_menu')
-        tree = ET.fromstring(f'''<hierarchy>
-            <node package="{module.PACKAGE}" content-desc="Close menu" bounds="[120,40][200,80]"/>
-            <node package="{module.PACKAGE}" scrollable="true" bounds="[0,180][320,616]">
-                <node text="Settings" bounds="[64,550][296,574]"/>
-            </node></hierarchy>''')
-        self.assertIs(module.browser_menu(tree), tree)
-        tree.find('.//node[@content-desc="Close menu"]').set('package', 'other.app')
-        self.assertIsNone(module.browser_menu(tree))
+        self.assertIsNone(module.browser_menu(stock))
+        # Even a close handle and stock labels cannot certify the SHIVA route.
+        stock.find('.//node').set('resource-id', '')
+        self.assertIsNone(module.browser_menu(stock))
+        # A legacy material sheet must not satisfy the fixed-window gate.
+        stock.find('.//node').set('resource-id', module.PACKAGE + ':id/design_bottom_sheet')
+        ET.SubElement(stock.find('.//node'), 'node',
+                      {'package': module.PACKAGE, 'resource-id':'SHIVA_BROWSER_MENU_FIXED'})
+        self.assertIsNone(module.browser_menu(stock))
 
     def test_browser_menu_scroll_probe_requires_motion_both_ways(self):
         def menu(y):
             return ET.fromstring(f'''<hierarchy>
-                <node resource-id="{module.PACKAGE}:id/design_bottom_sheet">
+                <node package="{module.PACKAGE}" resource-id="{module.PACKAGE}:id/shiva_browser_menu">
                   <node package="{module.PACKAGE}" scrollable="true" bounds="[0,180][320,616]">
                     <node text="Settings" bounds="[64,{y}][296,{y+24}]"/>
                   </node>

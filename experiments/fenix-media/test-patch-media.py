@@ -9,7 +9,9 @@ class PatchTest(unittest.TestCase):
         fenix=root/'mobile/android/fenix/app/src/main/java/org/mozilla/fenix'
         (fenix/'components/menu/compose').mkdir(parents=True)
         (fenix/'FenixApplication.kt').write_text(m.APP)
-        (fenix/'components/menu/compose/MainMenu.kt').write_text(m.PARAM+'\n'+m.MENU)
+        (fenix/'components/toolbar').mkdir()
+        (fenix/'components/toolbar/BrowserToolbarMiddleware.kt').write_text(m.ROUTE)
+        (fenix/'components/menu/compose/MainMenu.kt').write_text(m.PARAM+'\n'+m.MENU+'\n'+m.FRAME)
         (fenix/'components/menu/MenuDialogFragment.kt').write_text(m.DIALOG_IMPORT + m.WINDOW_IMPORT + m.WINDOW_FEATURE_IMPORT + m.CREATE + '\n' + m.START + m.CONFIG + m.VIEW + m.SHEET_CALL + m.CALL)
         (fenix/'components/menu/compose/MenuDialogBottomSheet.kt').write_text(
             m.SHEET_DOC + m.SHEET_PARAM + m.SHEET_MODIFIER)
@@ -20,6 +22,10 @@ class PatchTest(unittest.TestCase):
             self.assertIn(m.APP_NEW,(fenix/'FenixApplication.kt').read_text())
             dialog = (fenix/'components/menu/MenuDialogFragment.kt').read_text()
             sheet = (fenix/'components/menu/compose/MenuDialogBottomSheet.kt').read_text()
+            toolbar = (fenix/'components/toolbar/BrowserToolbarMiddleware.kt').read_text()
+            self.assertEqual(toolbar, m.ROUTE_NEW)
+            self.assertNotIn('actionBrowserFragmentToMenuFragment', toolbar)
+            self.assertIn(m.FRAME_NEW, (fenix/'components/menu/compose/MainMenu.kt').read_text())
             self.assertIn(m.CALL_NEW, dialog)
             self.assertIn(m.CREATE_NEW, dialog)
             self.assertIn(m.START_NEW, dialog)
