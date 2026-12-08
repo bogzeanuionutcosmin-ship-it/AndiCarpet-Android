@@ -61,20 +61,24 @@ def launcher_anr_point(tree):
     return None
 
 
-def notification_permission_prompt(tree):
-    """Only Android's exact notification prompt for the isolated preview."""
-    return any(node.get('package') == 'com.android.permissioncontroller'
-               and node.get('resource-id') == 'com.android.permissioncontroller:id/permission_message'
-               and node.get('text') == 'Allow SHIVA Browser Preview to send you notifications?'
-               and node.get('visible-to-user') != 'false'
-               for node in tree.iter('node'))
+def notification_permission_controller(tree):
+    """Match the exact AOSP or Google system notification prompt for the isolated preview."""
+    controllers = {'com.android.permissioncontroller', 'com.google.android.permissioncontroller'}
+    for node in tree.iter('node'):
+        if (node.get('package') in controllers
+                and node.get('resource-id') == 'com.android.permissioncontroller:id/permission_message'
+                and node.get('text') == 'Allow SHIVA Browser Preview to send you notifications?'
+                and node.get('visible-to-user') != 'false'):
+            return node.get('package')
+    return None
 
 
 def notification_permission_point(tree):
-    if not notification_permission_prompt(tree):
+    controller = notification_permission_controller(tree)
+    if controller is None:
         return None
     for node in tree.iter('node'):
-        if (node.get('package') == 'com.android.permissioncontroller'
+        if (node.get('package') == controller
                 and node.get('resource-id') == 'com.android.permissioncontroller:id/permission_allow_button'):
             return target(node, ('Allow',))
     return None
@@ -125,7 +129,7 @@ def wait_label(names, *, onboarding=False, press=False, timeout=90):
             time.sleep(2)
             navigate('/watch')
             continue
-        if notification_permission_prompt(tree):
+        if notification_permission_controller(tree):
             permission = notification_permission_point(tree)
             if (notification_answered or permission is None
                     or PACKAGE != 'org.shiva.video.browserpreview'

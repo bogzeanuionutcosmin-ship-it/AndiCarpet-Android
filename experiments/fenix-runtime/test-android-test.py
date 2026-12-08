@@ -76,15 +76,15 @@ class UI(unittest.TestCase):
                 module.wait_label(('Start fixture session',), onboarding=True)
             tap.assert_not_called()
 
-    def notification_fixture(self):
-        return ET.fromstring("""<hierarchy>
-            <node package="com.android.permissioncontroller"
+    def notification_fixture(self, controller="com.google.android.permissioncontroller"):
+        return ET.fromstring(f"""<hierarchy>
+            <node package="{controller}"
                   resource-id="com.android.permissioncontroller:id/permission_message"
                   text="Allow SHIVA Browser Preview to send you notifications?"/>
-            <node package="com.android.permissioncontroller"
+            <node package="{controller}"
                   resource-id="com.android.permissioncontroller:id/permission_allow_button"
                   text="Allow" bounds="[48,335][272,391]"/>
-            <node package="com.android.permissioncontroller"
+            <node package="{controller}"
                   resource-id="com.android.permissioncontroller:id/permission_deny_button"
                   text="Don’t allow" bounds="[48,395][272,451]"/>
         </hierarchy>""")
@@ -93,6 +93,7 @@ class UI(unittest.TestCase):
         prompt = self.notification_fixture()
         ready = ET.fromstring('<hierarchy><node content-desc="More options" bounds="[10,20][50,80]"/></hierarchy>')
         self.assertEqual(module.notification_permission_point(prompt), (160, 363))
+        self.assertEqual(module.notification_permission_point(self.notification_fixture("com.android.permissioncontroller")), (160, 363))
         with (patch.dict(module.os.environ, {'ANDROID_SERIAL': 'emulator-5554'}),
               patch.object(module, 'PACKAGE', 'org.shiva.video.browserpreview'),
               patch.object(module, 'screen', side_effect=(prompt, ready)),
@@ -126,6 +127,12 @@ class UI(unittest.TestCase):
         self.assertIsNone(module.notification_permission_point(prompt))
         prompt = self.notification_fixture()
         prompt.find('.//node[@resource-id="com.android.permissioncontroller:id/permission_allow_button"]').set('package', 'fake.app')
+        self.assertIsNone(module.notification_permission_point(prompt))
+        prompt = self.notification_fixture()
+        # Even another recognized system controller may not supply the button
+        # for a different controller's dialog.
+        prompt.find('.//node[@resource-id="com.android.permissioncontroller:id/permission_allow_button"]').set(
+            'package', 'com.android.permissioncontroller')
         self.assertIsNone(module.notification_permission_point(prompt))
 
     def test_empty_bounds(self):
