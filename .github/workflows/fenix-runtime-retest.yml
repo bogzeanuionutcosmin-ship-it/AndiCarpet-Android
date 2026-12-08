@@ -1,5 +1,8 @@
 name: SHIVA retained native APK emulator retest
 on:
+  push:
+    branches: [main]
+    paths: ['experiments/fenix-runtime/android-test.py', 'experiments/fenix-runtime/test-android-test.py', '.github/workflows/fenix-runtime-retest.yml']
   workflow_dispatch:
     inputs:
       preview_run:
@@ -28,21 +31,46 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$PREVIEW_RUN" =~ ^[1-9][0-9]+$ ]]
-          run_info="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIEW_RUN")"
-          test "$(jq -r '.workflow_id' <<< "$run_info")" = 443211324
-          test "$(jq -r '.head_branch' <<< "$run_info")" = main
-          test "$(jq -r '.head_repository.full_name' <<< "$run_info")" = "$GITHUB_REPOSITORY"
-          build_sha="$(jq -er '.head_sha | select(test("^[0-9a-f]{40}$"))' <<< "$run_info")"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIEW_RUN/jobs" --jq '.jobs[] | select(.name == "build-emulator-apk") | .conclusion')" = success
-          git merge-base --is-ancestor "$build_sha" "$GITHUB_SHA"
-          git diff --name-only -z "$build_sha" "$GITHUB_SHA" > "$RUNNER_TEMP/preview-changed-files"
-          while IFS= read -r -d '' path; do
-            case "$path" in
-              .github/workflows/fenix-runtime-retest.yml|SHIVA.md|experiments/fenix-runtime/android-test.py|experiments/fenix-runtime/test-android-test.py) ;;
-              *) echo "Refusing to test stale APK after application or fixture changes: $path"; exit 1 ;;
-            esac
-          done < "$RUNNER_TEMP/preview-changed-files"
+          verify_retained() {
+            local candidate="$1" run_info build_sha changed jobs artifacts
+            [[ "$candidate" =~ ^[1-9][0-9]+$ ]] || return 1
+            run_info="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$candidate")" || return 1
+            test "$(jq -r '.workflow_id' <<< "$run_info")" = 443211324 || return 1
+            test "$(jq -r '.head_branch' <<< "$run_info")" = main || return 1
+            test "$(jq -r '.head_repository.full_name' <<< "$run_info")" = "$GITHUB_REPOSITORY" || return 1
+            build_sha="$(jq -er '.head_sha | select(test("^[0-9a-f]{40}$"))' <<< "$run_info")" || return 1
+            git merge-base --is-ancestor "$build_sha" "$GITHUB_SHA" || return 1
+            changed="$RUNNER_TEMP/preview-changed-files"
+            git diff --name-only -z "$build_sha" "$GITHUB_SHA" > "$changed" || return 1
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                .github/workflows/fenix-runtime-retest.yml|SHIVA.md|experiments/fenix-runtime/android-test.py|experiments/fenix-runtime/test-android-test.py) ;;
+                *) echo "Refusing stale APK after application or fixture changes: $path"; return 1 ;;
+              esac
+            done < "$changed"
+            jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$candidate/jobs?per_page=100")" || return 1
+            test "$(jq -r '[.jobs[] | select(.name == "build-emulator-apk" and .conclusion == "success")] | length' <<< "$jobs")" = 1 || return 1
+            artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$candidate/artifacts?per_page=100")" || return 1
+            test "$(jq -r '[.artifacts[] | select(.name == "SHIVA-Preview-x86_64-emulator-only" and .expired == false)] | length' <<< "$artifacts")" = 1 || return 1
+            echo "Eligible retained APK: run $candidate at $build_sha"
+          }
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            # Only test-file changes trigger this workflow. Discover the most recent
+            # compatible retained APK, including builds whose remaining checks are running.
+            run_list="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/443211324/runs?branch=main&per_page=20")"
+            candidates="$(jq -r '.workflow_runs[].id' <<< "$run_list")"
+            PREVIEW_RUN=""
+            while IFS= read -r candidate; do
+              if verify_retained "$candidate"; then
+                PREVIEW_RUN="$candidate"
+                break
+              fi
+            done <<< "$candidates"
+            test -n "$PREVIEW_RUN" || { echo "No compatible retained APK; a new preview build is required"; exit 1; }
+          else
+            verify_retained "$PREVIEW_RUN" || { echo "Requested retained APK is unavailable or stale"; exit 1; }
+          fi
+          printf 'PREVIEW_RUN=%s\n' "$PREVIEW_RUN" >> "$GITHUB_ENV"
           python3 experiments/fenix-runtime/test-android-test.py
       - uses: actions/download-artifact@v4
         with:

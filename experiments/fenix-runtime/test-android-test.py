@@ -32,6 +32,50 @@ class UI(unittest.TestCase):
         ET.SubElement(tree, 'node', {'text': 'Set Firefox as your default browser app?'})
         self.assertEqual(module.onboarding_point(tree), (50, 50))
 
+    def test_pixel_launcher_anr_recovery_is_exact_and_bounded(self):
+        launcher = ET.fromstring("""<hierarchy>
+            <node package="android" resource-id="android:id/alertTitle" text="Pixel Launcher isn't responding"/>
+            <node package="android" resource-id="android:id/aerr_close" text="Close app" bounds="[16,307][304,355]"/>
+        </hierarchy>""")
+        ready = ET.fromstring('<hierarchy><node text="Start fixture session" bounds="[10,20][50,80]"/></hierarchy>')
+        self.assertEqual(module.launcher_anr_point(launcher), (160, 331))
+        with (patch.dict(module.os.environ, {'ANDROID_SERIAL': 'emulator-5554'}),
+              patch.object(module, 'screen', side_effect=(launcher, ready)),
+              patch.object(module, 'tap') as tap,
+              patch.object(module, 'navigate') as navigate,
+              patch.object(module.time, 'sleep')):
+            module.wait_label(('Start fixture session',), onboarding=True, press=True)
+            self.assertEqual(tap.call_args_list[0].args, ((160, 331),))
+            self.assertEqual(tap.call_count, 2)
+            navigate.assert_called_once_with('/watch')
+        with (patch.dict(module.os.environ, {'ANDROID_SERIAL': 'emulator-5554'}),
+              patch.object(module, 'screen', side_effect=(launcher, launcher)),
+              patch.object(module, 'tap') as tap,
+              patch.object(module, 'navigate'),
+              patch.object(module.time, 'sleep')):
+            with self.assertRaisesRegex(AssertionError, 'System ANR'):
+                module.wait_label(('Start fixture session',), onboarding=True)
+            tap.assert_called_once()
+        launcher.find('.//node[@resource-id="android:id/alertTitle"]').set('text', "SHIVA isn't responding")
+        self.assertIsNone(module.launcher_anr_point(launcher))
+        with (patch.object(module, 'screen', return_value=launcher),
+              patch.object(module, 'tap') as tap):
+            with self.assertRaisesRegex(AssertionError, "SHIVA isn't responding"):
+                module.wait_label(('Start fixture session',), onboarding=True)
+            tap.assert_not_called()
+
+    def test_launcher_recovery_never_clicks_on_non_fixture_device(self):
+        launcher = ET.fromstring("""<hierarchy>
+            <node package="android" resource-id="android:id/alertTitle" text="Pixel Launcher isn't responding"/>
+            <node package="android" resource-id="android:id/aerr_close" text="Close app" bounds="[16,307][304,355]"/>
+        </hierarchy>""")
+        with (patch.dict(module.os.environ, {'ANDROID_SERIAL': 'real-device'}),
+              patch.object(module, 'screen', return_value=launcher),
+              patch.object(module, 'tap') as tap):
+            with self.assertRaisesRegex(AssertionError, 'System ANR'):
+                module.wait_label(('Start fixture session',), onboarding=True)
+            tap.assert_not_called()
+
     def test_empty_bounds(self):
         tree = ET.fromstring('<hierarchy><node text="Skip" bounds="[0,0][0,0]"/></hierarchy>')
         self.assertIsNone(module.target(tree, ('Skip',)))

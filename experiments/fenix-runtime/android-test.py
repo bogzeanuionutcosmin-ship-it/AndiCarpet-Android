@@ -42,6 +42,25 @@ def target(tree, names):
     return None
 
 
+def system_anr_title(tree):
+    for node in tree.iter('node'):
+        if (node.get('package') == 'android' and node.get('resource-id') == 'android:id/alertTitle'
+                and "isn't responding" in node.get('text', '') and node.get('visible-to-user') != 'false'):
+            return node.get('text')
+    return None
+
+
+def launcher_anr_point(tree):
+    """Only the disposable emulator's exact Pixel Launcher ANR, never an app error."""
+    if system_anr_title(tree) != "Pixel Launcher isn't responding":
+        return None
+    for node in tree.iter('node'):
+        if (node.get('package') == 'android' and node.get('resource-id') == 'android:id/aerr_close'
+                and node.get('text') == 'Close app'):
+            return target(node, ('Close app',))
+    return None
+
+
 def onboarding_point(tree):
     # Decline the disposable emulator's optional default-browser role dialog.
     if any('as your default browser app?' in node.get('text', '') for node in tree.iter('node')):
@@ -67,11 +86,24 @@ def navigate(path):
 
 def wait_label(names, *, onboarding=False, press=False, timeout=90):
     deadline = time.monotonic() + timeout
+    launcher_recovered = False
     while time.monotonic() < deadline:
         try:
             tree = screen()
         except (ET.ParseError, subprocess.SubprocessError):
             time.sleep(1)
+            continue
+        anr = system_anr_title(tree)
+        if anr is not None:
+            recovery = launcher_anr_point(tree)
+            if (not onboarding or launcher_recovered or recovery is None
+                    or os.environ.get('ANDROID_SERIAL') != 'emulator-5554'):
+                raise AssertionError('System ANR prevents fixture test: ' + anr)
+            launcher_recovered = True
+            print('Recovering once from unrelated Pixel Launcher ANR on disposable emulator', flush=True)
+            tap(recovery)
+            time.sleep(2)
+            navigate('/watch')
             continue
         point = target(tree, names)
         if point:
