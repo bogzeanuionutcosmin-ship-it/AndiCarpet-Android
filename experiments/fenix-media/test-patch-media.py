@@ -10,7 +10,7 @@ class PatchTest(unittest.TestCase):
         (fenix/'components/menu/compose').mkdir(parents=True)
         (fenix/'FenixApplication.kt').write_text(m.APP)
         (fenix/'components/menu/compose/MainMenu.kt').write_text(m.PARAM+'\n'+m.MENU)
-        (fenix/'components/menu/MenuDialogFragment.kt').write_text(m.DRAG + m.SHEET_CALL + m.CALL)
+        (fenix/'components/menu/MenuDialogFragment.kt').write_text(m.DIALOG_IMPORT + m.WINDOW_IMPORT + m.WINDOW_FEATURE_IMPORT + m.CREATE + '\n' + m.START + m.CONFIG + m.VIEW + m.SHEET_CALL + m.CALL)
         (fenix/'components/menu/compose/MenuDialogBottomSheet.kt').write_text(
             m.SHEET_DOC + m.SHEET_PARAM + m.SHEET_MODIFIER)
         return fenix
@@ -21,7 +21,12 @@ class PatchTest(unittest.TestCase):
             dialog = (fenix/'components/menu/MenuDialogFragment.kt').read_text()
             sheet = (fenix/'components/menu/compose/MenuDialogBottomSheet.kt').read_text()
             self.assertIn(m.CALL_NEW, dialog)
-            self.assertIn(m.DRAG_NEW, dialog)
+            self.assertIn(m.CREATE_NEW, dialog)
+            self.assertIn(m.START_NEW, dialog)
+            self.assertIn(m.CONFIG_NEW, dialog)
+            self.assertIn(m.VIEW_NEW, dialog)
+            self.assertIn('return object : BottomSheetDialog', dialog)
+            self.assertIn('return object : ComponentDialog', dialog)
             self.assertIn(m.SHEET_CALL_NEW, dialog)
             self.assertIn(m.SHEET_MODIFIER_NEW, sheet)
             main=root/'mobile/android/fenix/app/src/main'
@@ -29,6 +34,7 @@ class PatchTest(unittest.TestCase):
             self.assertTrue((main/'assets/shiva-media/smart_link_status.js').exists())
             self.assertTrue((main/'java/org/shiva/video/SmartLinkProvider.java').exists())
             self.assertTrue((main/'res/drawable/shiva_smart_link.xml').exists())
+            self.assertEqual((main/'res/values/shiva_browser_menu_ids.xml').read_text(), m.MENU_IDS)
             with self.assertRaises(ValueError): m.patch(root)
     def test_context_mismatch_does_not_copy(self):
         with tempfile.TemporaryDirectory() as d:

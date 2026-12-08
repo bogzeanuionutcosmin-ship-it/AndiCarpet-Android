@@ -94,7 +94,22 @@ def wait_label(names, *, onboarding=False, press=False, timeout=90):
 
 
 def browser_menu(tree):
-    return tree.find(f'.//node[@resource-id="{PACKAGE}:id/design_bottom_sheet"]')
+    for identifier in ('shiva_browser_menu', 'design_bottom_sheet'):
+        menu = tree.find(f'.//node[@resource-id="{PACKAGE}:id/{identifier}"]')
+        if menu is not None:
+            return menu
+    # Some Android versions omit an unimportant ComposeView node from the
+    # accessibility hierarchy. Require the exact native close handle and
+    # the application-owned scroll viewport, not a random page label.
+    close_handle = any(node.get('package') == PACKAGE and
+                       node.get('content-desc') == 'Close menu' and
+                       node.get('visible-to-user') != 'false'
+                       for node in tree.iter('node'))
+    known_row = target(tree, ('Bookmark page', 'Find in page', 'Settings',
+                              'Rezoluții video SHIVA', 'Galerie SHIVA'))
+    if close_handle and known_row and scroll_viewport(tree) is not None:
+        return tree
+    return None
 
 
 def scroll_viewport(tree):

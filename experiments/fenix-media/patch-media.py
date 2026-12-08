@@ -36,12 +36,69 @@ MENU_NEW = '''        if (accessPoint == MenuAccessPoint.Browser && onShivaMedia
         }
 
 ''' + MENU
-DRAG = '                            skipCollapsed = true\n'
-DRAG_NEW = DRAG + '''                            isDraggable = args.accesspoint != MenuAccessPoint.Browser
-                            // The internal behavior can transition to HIDDEN even without a drag.
-                            // Browser content scrolls independently; explicit close and Back still work.
-                            isHideable = args.accesspoint != MenuAccessPoint.Browser
+DIALOG_IMPORT = 'import androidx.activity.compose.BackHandler\n'
+DIALOG_IMPORT_NEW = 'import androidx.activity.ComponentDialog\n' + DIALOG_IMPORT
+WINDOW_IMPORT = 'import android.view.KeyEvent\n'
+WINDOW_IMPORT_NEW = 'import android.view.Gravity\n' + WINDOW_IMPORT
+WINDOW_FEATURE_IMPORT = 'import android.view.ViewGroup\n'
+WINDOW_FEATURE_IMPORT_NEW = WINDOW_FEATURE_IMPORT + 'import android.view.Window\n'
+CREATE = '        Events.toolbarMenuVisible.record(NoExtras())\n\n        return object : BottomSheetDialog'
+CREATE_NEW = '''        Events.toolbarMenuVisible.record(NoExtras())
+
+        if (args.accesspoint == MenuAccessPoint.Browser) {
+            isPrivate = requireActivity().components.appStore.state.mode.isPrivate
+            // A floating, fixed window has no sheet drag/dismiss behavior.
+            // Compose alone handles scrolling in the browser menu.
+            return object : ComponentDialog(
+                requireContext(),
+                android.R.style.Theme_Material_Dialog_NoActionBar,
+            ) {
+                override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+                    if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_MENU) {
+                        if (event.repeatCount == 0) {
+                            dismiss()
+                        }
+                        return true
+                    }
+                    return super.onKeyDown(keyCode, event)
+                }
+            }.apply {
+                requestWindowFeature(Window.FEATURE_NO_TITLE)
+                setCanceledOnTouchOutside(true)
+                window?.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+                window?.setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            }
+        }
+
+        return object : BottomSheetDialog'''
+START = '    override fun onConfigurationChanged(newConfig: Configuration) {\n'
+START_NEW = '''    override fun onStart() {
+        super.onStart()
+        resizeShivaBrowserMenu()
+    }
+
+    private fun resizeShivaBrowserMenu() {
+        if (args.accesspoint != MenuAccessPoint.Browser) return
+        val window = dialog?.window ?: return
+        val width = minOf(resources.displayMetrics.widthPixels, calculateMenuSheetWidth())
+        val height = calculateMenuSheetHeight().coerceAtLeast(1)
+        window.setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        window.setLayout(width, height)
+    }
+
+''' + START
+CONFIG = '        super.onConfigurationChanged(newConfig)\n'
+CONFIG_NEW = CONFIG + '        resizeShivaBrowserMenu()\n'
+VIEW = '        super.onViewCreated(view, savedInstanceState)\n'
+VIEW_NEW = VIEW + '''        if (args.accesspoint == MenuAccessPoint.Browser) {
+            view.id = R.id.shiva_browser_menu
+        }
 '''
+MENU_IDS = """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="shiva_browser_menu" type="id" />
+</resources>
+"""
 SHEET_CALL = '            MenuDialogBottomSheet(\n'
 SHEET_CALL_NEW = SHEET_CALL + '                allowSheetDrag = args.accesspoint != MenuAccessPoint.Browser,\n'
 SHEET_DOC = ' * @param content The children composable to be laid out.\n'
@@ -102,7 +159,10 @@ def patch(root):
     dialog = fenix / 'components/menu/MenuDialogFragment.kt'
     sheet = fenix / 'components/menu/compose/MenuDialogBottomSheet.kt'
     dialog_text = replace(dialog.read_text(), CALL, CALL_NEW)
-    dialog_text = replace(dialog_text, DRAG, DRAG_NEW)
+    for old, new in ((DIALOG_IMPORT, DIALOG_IMPORT_NEW), (WINDOW_IMPORT, WINDOW_IMPORT_NEW),
+                     (WINDOW_FEATURE_IMPORT, WINDOW_FEATURE_IMPORT_NEW), (CREATE, CREATE_NEW),
+                     (START, START_NEW), (CONFIG, CONFIG_NEW), (VIEW, VIEW_NEW)):
+        dialog_text = replace(dialog_text, old, new)
     dialog_text = replace(dialog_text, SHEET_CALL, SHEET_CALL_NEW)
     sheet_text = replace(sheet.read_text(), SHEET_DOC,
                          ' * @param allowSheetDrag Whether gestures may reach the containing dialog.\n' + SHEET_DOC)
@@ -118,10 +178,13 @@ def patch(root):
     copies.append((legacy / 'assets/smart_link_status.js', app / 'assets/shiva-media/smart_link_status.js'))
     copies.append((legacy / 'res/drawable/ic_external.xml', app / 'res/drawable/shiva_smart_link.xml'))
     copies += [(p, app / 'assets/shiva-media' / p.name) for p in (LOCAL / 'extension').iterdir() if p.is_file()]
-    if any(dst.exists() for _,dst in copies): raise ValueError('Media integration already exists')
+    ids = app / 'res/values/shiva_browser_menu_ids.xml'
+    if ids.exists() or any(dst.exists() for _,dst in copies): raise ValueError('Media integration already exists')
     contents = [(dst, src.read_bytes()) for src,dst in copies]
     for dst,data in contents:
         dst.parent.mkdir(parents=True, exist_ok=True); dst.write_bytes(data)
+    ids.parent.mkdir(parents=True, exist_ok=True)
+    ids.write_text(MENU_IDS)
     for file,value in updates: file.write_text(value)
 
 

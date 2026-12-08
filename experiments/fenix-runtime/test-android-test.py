@@ -72,6 +72,21 @@ class UI(unittest.TestCase):
         swipe.assert_called_once()
         tap.assert_not_called()
 
+    def test_browser_menu_detects_fixed_dialog_and_accessibility_fallback(self):
+        tree = ET.fromstring(f'''<hierarchy>
+            <node resource-id="{module.PACKAGE}:id/shiva_browser_menu" package="{module.PACKAGE}">
+                <node package="{module.PACKAGE}" scrollable="true" bounds="[0,180][320,616]"/>
+            </node></hierarchy>''')
+        self.assertEqual(module.browser_menu(tree).get('resource-id'), module.PACKAGE + ':id/shiva_browser_menu')
+        tree = ET.fromstring(f'''<hierarchy>
+            <node package="{module.PACKAGE}" content-desc="Close menu" bounds="[120,40][200,80]"/>
+            <node package="{module.PACKAGE}" scrollable="true" bounds="[0,180][320,616]">
+                <node text="Settings" bounds="[64,550][296,574]"/>
+            </node></hierarchy>''')
+        self.assertIs(module.browser_menu(tree), tree)
+        tree.find('.//node[@content-desc="Close menu"]').set('package', 'other.app')
+        self.assertIsNone(module.browser_menu(tree))
+
     def test_browser_menu_scroll_probe_requires_motion_both_ways(self):
         def menu(y):
             return ET.fromstring(f'''<hierarchy>
