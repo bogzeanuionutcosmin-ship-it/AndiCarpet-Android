@@ -2,7 +2,7 @@ name: SHIVA APK
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-landscape-video.cjs', 'tools/test-page-translation.cjs', 'tools/test-shiva-android-runtime.sh', 'tools/verify-shiva-release.sh', 'tools/test-smart-link-status.cjs', 'tools/prepare-shiva-media-fixture.sh', 'tools/shiva-media-fixture.cjs', 'tools/check-shiva-upgrade-state.py']
+    paths: ['app/**', 'signing/**', 'gradle.properties', 'settings.gradle', 'build.gradle', '.github/workflows/shiva-apk.yml', 'tools/fetch-youtube-engine.sh', 'tools/fetch-ad-filters.py', 'tools/fetch-shine.sh', 'tools/test-shine.c', 'tools/test-mp3-header.py', 'tools/test-manifest-observation.cjs', 'tools/test-media-observation.cjs', 'tools/test-landscape-video.cjs', 'tools/test-page-translation.cjs', 'tools/test-shiva-android-runtime.sh', 'tools/verify-shiva-release.sh', 'tools/test-smart-link-status.cjs', 'tools/prepare-shiva-media-fixture.sh', 'tools/shiva-media-fixture.cjs', 'tools/test-shiva-media-fixture.cjs', 'tools/check-shiva-upgrade-state.py']
   workflow_dispatch:
     inputs:
       publish:
@@ -32,6 +32,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Validate HTTPS media fixture before building Android
+        run: node --test tools/test-shiva-media-fixture.cjs
       - name: Fetch and verify pinned video engine
         run: bash tools/fetch-youtube-engine.sh
       - name: Fetch pinned browser filter lists
