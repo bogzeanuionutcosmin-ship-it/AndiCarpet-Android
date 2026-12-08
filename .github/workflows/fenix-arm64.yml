@@ -1,23 +1,39 @@
 name: SHIVA native ARM64 packaging verification
 on:
+  push:
+    branches: [main]
+    paths: ['experiments/fenix-runtime/arm64-evidence.json']
   workflow_run:
     workflows: ['SHIVA isolated non-debug authentication preview']
     branches: [main]
     types: [completed]
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: shiva-native-arm64-${{ github.event.workflow_run.head_sha }}
+  group: shiva-native-arm64-${{ github.event.workflow_run.head_sha || github.sha }}
   cancel-in-progress: false
 jobs:
   verify-arm64:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository
+    if: github.event_name == 'push' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate retained build, lint and actual emulator evidence
+        if: github.event_name == 'push'
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash experiments/fenix-runtime/verify-arm64-evidence.sh
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push'
+        with:
+          ref: ${{ steps.evidence.outputs.validated_sha }}
           persist-credentials: false
       - name: Reserve space for the pinned Firefox build
         run: |
