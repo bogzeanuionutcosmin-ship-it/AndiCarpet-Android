@@ -27,10 +27,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Require exact retained build and test-only changes
+        id: selection
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          deferred_run=""
           verify_retained() {
             local candidate="$1" run_info build_sha changed jobs artifacts
             [[ "$candidate" =~ ^[1-9][0-9]+$ ]] || return 1
@@ -49,14 +51,24 @@ jobs:
               esac
             done < "$changed"
             jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$candidate/jobs?per_page=100")" || return 1
+            # A mixed source/test push also triggers the full preview workflow.
+            # If it is already building precisely these tests, let it do that work.
+            # Never defer a changed test or a completed/failed build.
+            if [[ "$GITHUB_EVENT_NAME" == push ]] &&
+               [[ "$(jq -r '.status' <<< "$run_info")" =~ ^(queued|in_progress|waiting|requested|pending)$ ]] &&
+               git diff --quiet "$build_sha" "$GITHUB_SHA" -- experiments/fenix-runtime/android-test.py experiments/fenix-runtime/test-android-test.py &&
+               [[ "$(jq -r '[.jobs[] | select((.name == "prepare-public-source" or .name == "build-emulator-apk") and .status == "completed" and .conclusion != "success")] | length' <<< "$jobs")" == 0 ]]; then
+              deferred_run="$candidate"
+            fi
             test "$(jq -r '[.jobs[] | select(.name == "build-emulator-apk" and .conclusion == "success")] | length' <<< "$jobs")" = 1 || return 1
             artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$candidate/artifacts?per_page=100")" || return 1
             test "$(jq -r '[.artifacts[] | select(.name == "SHIVA-Preview-x86_64-emulator-only" and .expired == false)] | length' <<< "$artifacts")" = 1 || return 1
             echo "Eligible retained APK: run $candidate at $build_sha"
           }
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            # Only test-file changes trigger this workflow. Discover the most recent
-            # compatible retained APK, including builds whose remaining checks are running.
+            # Discover the newest compatible retained APK. If the matching
+            # full native workflow is already building these exact tests,
+            # report the handoff instead of failing against an older APK.
             run_list="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/443211324/runs?branch=main&per_page=20")"
             candidates="$(jq -r '.workflow_runs[].id' <<< "$run_list")"
             PREVIEW_RUN=""
@@ -66,37 +78,52 @@ jobs:
                 break
               fi
             done <<< "$candidates"
+            if [[ -z "$PREVIEW_RUN" && -n "$deferred_run" ]]; then
+              python3 experiments/fenix-runtime/test-android-test.py
+              echo "retest=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::Native runtime checks deferred to active preview run $deferred_run (same source and tests)"
+              printf '\nNative runtime checks were **not repeated**: active preview run [%s](https://github.com/%s/actions/runs/%s) builds the same source and tests. Its result remains required.\n' "$deferred_run" "$GITHUB_REPOSITORY" "$deferred_run" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
             test -n "$PREVIEW_RUN" || { echo "No compatible retained APK; a new preview build is required"; exit 1; }
           else
             verify_retained "$PREVIEW_RUN" || { echo "Requested retained APK is unavailable or stale"; exit 1; }
           fi
           printf 'PREVIEW_RUN=%s\n' "$PREVIEW_RUN" >> "$GITHUB_ENV"
+          echo "retest=true" >> "$GITHUB_OUTPUT"
           python3 experiments/fenix-runtime/test-android-test.py
       - uses: actions/download-artifact@v4
+        if: steps.selection.outputs.retest == 'true'
         with:
           name: SHIVA-Preview-x86_64-emulator-only
           path: ${{ runner.temp }}/shiva-preview-output
           run-id: ${{ env.PREVIEW_RUN }}
           github-token: ${{ github.token }}
       - name: Check exact transferred APK digest
+        if: steps.selection.outputs.retest == 'true'
         run: |
           cd "$RUNNER_TEMP/shiva-preview-output"
           sha256sum --strict -c SHA256SUMS
       - uses: actions/setup-node@v4
+        if: steps.selection.outputs.retest == 'true'
         with:
           node-version: '24'
       - uses: actions/setup-java@v4
+        if: steps.selection.outputs.retest == 'true'
         with:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        if: steps.selection.outputs.retest == 'true'
         with:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0 emulator system-images;android-35;google_apis;x86_64"
       - name: Install Linux emulator runtime dependencies
+        if: steps.selection.outputs.retest == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6 ffmpeg
       - name: Run all native Android assertions on the exact retained APK
+        if: steps.selection.outputs.retest == 'true'
         timeout-minutes: 25
         run: |
           export SHIVA_FENIX_PROBE_PACKAGE=org.shiva.video.browserpreview
