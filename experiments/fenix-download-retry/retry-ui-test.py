@@ -48,15 +48,20 @@ try:
         runtime.adb('shell', 'rm', '-f', directory + '/' + name)
     runtime.navigate('/watch')
     runtime.wait_label(('Fixture session active',), timeout=70)
+    restored = len(runtime.events(events))
     downloads()
     runtime.wait_label(('Retry',), timeout=60)
+    assert not any(e['route'] == '/media/retry-2160.mp4' for e in runtime.events(events)[restored:]), (
+        'Restored failed download retried without explicit action'
+    )
     mark = len(runtime.events(events))
     with urllib.request.urlopen('http://127.0.0.1:18080/retry-ready', timeout=5) as response:
         assert response.status == 204
     runtime.wait_label(('Retry',), press=True, timeout=15)
+    runtime.await_event(events, '/media/retry-2160.mp4', True, after=mark, status=200, timeout=60)
+    print('PASS: explicit Retry issued a new authenticated HTTP request', flush=True)
     runtime.FILE = name
     runtime.await_download(hashlib.sha256((work/'media/video-2160.mp4').read_bytes()).digest(), work)
-    runtime.await_event(events, '/media/retry-2160.mp4', True, after=mark)
     print('PASS: native failed source survived force-stop and missing partial; explicit retry matches SHA-256', flush=True)
     runtime.navigate('/watch')
     runtime.wait_label(('Fixture session active',), timeout=60)
