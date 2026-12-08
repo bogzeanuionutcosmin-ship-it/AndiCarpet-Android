@@ -263,6 +263,126 @@ def assert_browser_menu_scrolls():
     assert moved == {True, False}, 'Browser menu did not scroll in both directions'
 
 
+def visible_bounds(node):
+    if node.get('enabled') == 'false' or node.get('visible-to-user') == 'false':
+        return None
+    match = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+    if not match:
+        return None
+    x1, y1, x2, y2 = map(int, match.groups())
+    return (x1, y1, x2, y2) if x2 > x1 and y2 > y1 else None
+
+
+def gallery_grid(tree):
+    """Recognize the app-owned gallery, not an arbitrary GridView or web page."""
+    if not any(n.get('package') == PACKAGE and n.get('content-desc') == 'Opțiuni galerie'
+               for n in tree.iter('node')):
+        return None
+    grids = [n for n in tree.iter('node') if n.get('package') == PACKAGE
+             and n.get('class') == 'android.widget.GridView' and visible_bounds(n)]
+    return grids[0] if len(grids) == 1 else None
+
+
+def gallery_preview_point(grid, names):
+    """Use the exact named card's thumbnail, never a sibling or a fixed coordinate."""
+    normalized = {name.casefold() for name in names}
+    matched_cards = 0
+    matches = []
+    viewport = visible_bounds(grid)
+    if not viewport:
+        return None
+    for card in grid.findall('node'):
+        if card.get('package') != PACKAGE or not visible_bounds(card):
+            continue
+        labels = [n for n in card.findall('node') if n.get('package') == PACKAGE
+                  and n.get('text', '').strip().casefold() in normalized
+                  and visible_bounds(n)]
+        if len(labels) != 1:
+            continue
+        matched_cards += 1
+        previews = [n for n in card.iter('node') if n.get('package') == PACKAGE
+                    and n.get('class') == 'android.widget.ImageView' and visible_bounds(n)]
+        if len(previews) != 1:
+            continue
+        x1, y1, x2, y2 = visible_bounds(previews[0])
+        vx1, vy1, vx2, vy2 = viewport
+        # Reject a clipped-out preview instead of tapping an adjacent card.
+        x1, y1, x2, y2 = max(x1,vx1), max(y1,vy1), min(x2,vx2), min(y2,vy2)
+        if x2 - x1 >= 24 and y2 - y1 >= 24:
+            matches.append(((x1+x2)//2, (y1+y2)//2))
+    return matches[0] if matched_cards == 1 and len(matches) == 1 else None
+
+
+def gallery_open_diagnostics():
+    # The runner has a disposable profile with only synthetic media and local URLs.
+    for args in (('shell', 'dumpsys', 'activity', 'activities'), ('logcat', '-b', 'crash', '-d', '-t', '80')):
+        try:
+            output = adb(*args, check=False, timeout=15)
+            if args[0] == 'shell':
+                output = '\n'.join(line for line in output.splitlines()
+                                   if any(k in line for k in ('topResumedActivity', 'mResumedActivity', 'LocalPlayerActivity', 'GalleryActivity')))
+            print('Gallery open diagnostic: ' + ' '.join(args) + '\n' + output[-12000:], flush=True)
+        except (OSError, subprocess.SubprocessError) as err:
+            print('Could not read gallery diagnostic: ' + str(err), flush=True)
+
+
+def open_visible_gallery_card(names, point, *, timeout=45):
+    """Tap stable thumbnail bounds; require the actual local-player transition.
+
+    One bounded second tap is allowed only if the same exact gallery card remains.
+    An unexpected screen, system ANR, or a player that cannot be opened is a failure.
+    """
+    assert PACKAGE == 'org.shiva.video.browserpreview'
+    assert os.environ.get('ANDROID_SERIAL') == 'emulator-5554'
+    deadline = time.monotonic() + timeout
+    taps = 0
+    candidate = point
+    stable = False
+    while time.monotonic() < deadline:
+        time.sleep(.5)
+        try:
+            tree = screen()
+        except (ET.ParseError, subprocess.SubprocessError):
+            stable = False
+            continue
+        if system_anr_title(tree):
+            gallery_open_diagnostics()
+            raise AssertionError('System ANR while opening gallery card: ' + system_anr_title(tree))
+        grid = gallery_grid(tree)
+        if grid is None:
+            owned = [n for n in tree.iter('node') if n.get('package') == PACKAGE]
+            labels = {(n.get('text') or '').strip().casefold() for n in owned if visible_bounds(n)}
+            # Name in the player title AND a real player action, not the gallery card.
+            if (taps and labels.intersection(name.casefold() for name in names)
+                    and labels.intersection({'editează', 'mp3', 'zoom −', 'viteză'})):
+                print('PASS: opened the exact local gallery item in the real player', flush=True)
+                return
+            # May be a brief activity transition; never tap an unidentified screen.
+            candidate, stable = None, False
+            continue
+        actual = gallery_preview_point(grid, names)
+        if actual is None or actual != candidate:
+            candidate, stable = actual, False
+            continue
+        if not stable:
+            stable = True
+            continue
+        if taps < 2:
+            print(f'Opening exact gallery card {names!r} using thumbnail at {actual} (tap {taps+1}/2)', flush=True)
+            taps += 1
+            try:
+                tap(actual)
+            except subprocess.SubprocessError as err:
+                gallery_open_diagnostics()
+                raise AssertionError('Gallery input command failed') from err
+            stable = False
+            candidate = None
+            # Do not tap another control during the native activity transition.
+            time.sleep(2)
+    gallery_open_diagnostics()
+    raise AssertionError('Exact gallery card did not open its local player: ' + ', '.join(names))
+
+
 def scroll_to_label(names, *, in_browser_menu=False, timeout=40):
     """Select an exact visible label, searching in both scroll directions."""
     deadline = time.monotonic() + timeout
@@ -279,10 +399,17 @@ def scroll_to_label(names, *, in_browser_menu=False, timeout=40):
                     time.sleep(.5)
                     continue
                 menu_opened = True
-            point = target(tree, names)
-            if point:
-                tap(point)
-                return
+            grid = gallery_grid(tree) if not in_browser_menu and PACKAGE == 'org.shiva.video.browserpreview' else None
+            if grid is not None:
+                point = gallery_preview_point(grid, names)
+                if point:
+                    open_visible_gallery_card(names, point)
+                    return
+            else:
+                point = target(tree, names)
+                if point:
+                    tap(point)
+                    return
             gesture = search.step(tree)
             if gesture:
                 swipe(gesture)

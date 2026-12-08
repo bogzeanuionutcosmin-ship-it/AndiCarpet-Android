@@ -228,6 +228,82 @@ class UI(unittest.TestCase):
         </hierarchy>''')
         self.assertIsNone(module.ScrollSearch().step(tree))
 
+    def gallery_fixture(self):
+        return ET.fromstring(f'''<hierarchy>
+            <node package="{module.PACKAGE}" content-desc="Opțiuni galerie" bounds="[270,35][312,77]"/>
+            <node package="{module.PACKAGE}" class="android.widget.GridView" bounds="[8,139][312,608]">
+              <node package="{module.PACKAGE}" class="android.widget.LinearLayout" bounds="[8,139][156,319]">
+                <node package="{module.PACKAGE}" class="android.widget.FrameLayout" bounds="[13,144][151,266]">
+                  <node package="{module.PACKAGE}" class="android.widget.ImageView" bounds="[13,144][151,266]"/>
+                </node>
+                <node package="{module.PACKAGE}" text="shiva-export-source.mp4" class="android.widget.TextView" bounds="[13,266][151,299]"/>
+                <node package="{module.PACKAGE}" text="0:02 · 960×540 · 0.6 MB" bounds="[13,299][151,314]"/>
+              </node>
+              <node package="{module.PACKAGE}" class="android.widget.LinearLayout" bounds="[163,139][311,320]">
+                <node package="{module.PACKAGE}" class="android.widget.FrameLayout" bounds="[168,144][306,266]">
+                  <node package="{module.PACKAGE}" class="android.widget.ImageView" bounds="[168,144][306,266]"/>
+                </node>
+                <node package="{module.PACKAGE}" text="★ SHIVA-local-fixture.png" bounds="[168,266][306,300]"/>
+              </node>
+            </node>
+        </hierarchy>''')
+
+    def test_gallery_matches_exact_owned_card_thumbnail_not_title_or_sibling(self):
+        tree = self.gallery_fixture()
+        grid = module.gallery_grid(tree)
+        self.assertIsNotNone(grid)
+        self.assertEqual(module.gallery_preview_point(grid, ('shiva-export-source.mp4',)), (82,205))
+        self.assertEqual(module.gallery_preview_point(grid, ('★ SHIVA-local-fixture.png',)), (237,205))
+        self.assertIsNone(module.gallery_preview_point(grid, ('export-source.mp4',)))
+        previews = list(grid.iter('node'))
+        image = next(n for n in previews if n.get('class') == 'android.widget.ImageView')
+        image.set('bounds', '[13,0][151,130]')
+        self.assertIsNone(module.gallery_preview_point(grid, ('shiva-export-source.mp4',)))
+        tree.find('.//node[@content-desc="Opțiuni galerie"]').set('package', 'fake.app')
+        self.assertIsNone(module.gallery_grid(tree))
+
+    def test_gallery_duplicate_card_names_are_rejected(self):
+        tree = self.gallery_fixture()
+        grid = module.gallery_grid(tree)
+        grid.find('.//node[@text="★ SHIVA-local-fixture.png"]').set('text', 'shiva-export-source.mp4')
+        self.assertIsNone(module.gallery_preview_point(grid, ('shiva-export-source.mp4',)))
+
+    def test_gallery_requires_actual_player_and_bounded_second_tap(self):
+        with patch.object(module, 'PACKAGE', 'org.shiva.video.browserpreview'):
+            gallery = self.gallery_fixture()
+            player = ET.fromstring(f'''<hierarchy>
+                <node package="{module.PACKAGE}" text="shiva-export-source.mp4" bounds="[50,35][220,77]"/>
+                <node package="{module.PACKAGE}" text="Editează" bounds="[110,470][210,510]"/>
+            </hierarchy>''')
+            with (patch.dict(module.os.environ, {'ANDROID_SERIAL': 'emulator-5554'}),
+                  patch.object(module, 'screen', side_effect=(gallery,gallery,player)),
+                  patch.object(module, 'tap') as tap,
+                  patch.object(module.time, 'sleep')):
+                module.open_visible_gallery_card(('shiva-export-source.mp4',), (82,205))
+                tap.assert_called_once_with((82,205))
+            with (patch.dict(module.os.environ, {'ANDROID_SERIAL': 'emulator-5554'}),
+                  patch.object(module, 'screen', side_effect=(gallery,gallery,gallery,gallery,gallery,player)),
+                  patch.object(module, 'tap') as tap,
+                  patch.object(module.time, 'sleep')):
+                module.open_visible_gallery_card(('shiva-export-source.mp4',), (82,205))
+                self.assertEqual(tap.call_count, 2)
+                self.assertEqual(tap.call_args_list[0], tap.call_args_list[1])
+
+    def test_gallery_wrong_screen_never_gets_tapped_or_certified(self):
+        with patch.object(module, 'PACKAGE', 'org.shiva.video.browserpreview'):
+            gallery = self.gallery_fixture()
+            wrong = ET.fromstring(f'<hierarchy><node package="{module.PACKAGE}" text="shiva-export-source.mp4" bounds="[0,0][100,100]"/></hierarchy>')
+            with (patch.dict(module.os.environ, {'ANDROID_SERIAL': 'emulator-5554'}),
+                  patch.object(module, 'screen', side_effect=(gallery,gallery,wrong,wrong,wrong)),
+                  patch.object(module, 'tap') as tap,
+                  patch.object(module.time, 'sleep'),
+                  patch.object(module.time, 'monotonic', side_effect=range(6)),
+                  patch.object(module, 'gallery_open_diagnostics') as diag):
+                with self.assertRaisesRegex(AssertionError, 'did not open'):
+                    module.open_visible_gallery_card(('shiva-export-source.mp4',), (82,205), timeout=5)
+                tap.assert_called_once_with((82,205))
+                diag.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()
