@@ -76,6 +76,58 @@ class UI(unittest.TestCase):
                 module.wait_label(('Start fixture session',), onboarding=True)
             tap.assert_not_called()
 
+    def notification_fixture(self):
+        return ET.fromstring("""<hierarchy>
+            <node package="com.android.permissioncontroller"
+                  resource-id="com.android.permissioncontroller:id/permission_message"
+                  text="Allow SHIVA Browser Preview to send you notifications?"/>
+            <node package="com.android.permissioncontroller"
+                  resource-id="com.android.permissioncontroller:id/permission_allow_button"
+                  text="Allow" bounds="[48,335][272,391]"/>
+            <node package="com.android.permissioncontroller"
+                  resource-id="com.android.permissioncontroller:id/permission_deny_button"
+                  text="Don’t allow" bounds="[48,395][272,451]"/>
+        </hierarchy>""")
+
+    def test_notification_prompt_is_handled_once_on_isolated_preview(self):
+        prompt = self.notification_fixture()
+        ready = ET.fromstring('<hierarchy><node content-desc="More options" bounds="[10,20][50,80]"/></hierarchy>')
+        self.assertEqual(module.notification_permission_point(prompt), (160, 363))
+        with (patch.dict(module.os.environ, {'ANDROID_SERIAL': 'emulator-5554'}),
+              patch.object(module, 'PACKAGE', 'org.shiva.video.browserpreview'),
+              patch.object(module, 'screen', side_effect=(prompt, ready)),
+              patch.object(module, 'tap') as tap,
+              patch.object(module.time, 'sleep')):
+            module.wait_label(('More options',), press=True)
+            self.assertEqual(tap.call_args_list[0].args, ((160, 363),))
+            self.assertEqual(tap.call_args_list[1].args, ((30, 50),))
+        with (patch.dict(module.os.environ, {'ANDROID_SERIAL': 'emulator-5554'}),
+              patch.object(module, 'PACKAGE', 'org.shiva.video.browserpreview'),
+              patch.object(module, 'screen', side_effect=(prompt, prompt)),
+              patch.object(module, 'tap') as tap,
+              patch.object(module.time, 'sleep')):
+            with self.assertRaisesRegex(AssertionError, 'Unexpected notification permission'):
+                module.wait_label(('More options',))
+            tap.assert_called_once()
+
+    def test_notification_prompt_never_grants_on_other_device_or_package(self):
+        prompt = self.notification_fixture()
+        for serial, package in (('real-device', 'org.shiva.video.browserpreview'),
+                                ('emulator-5554', 'org.mozilla.firefox')):
+            with (patch.dict(module.os.environ, {'ANDROID_SERIAL': serial}),
+                  patch.object(module, 'PACKAGE', package),
+                  patch.object(module, 'screen', return_value=prompt),
+                  patch.object(module, 'tap') as tap):
+                with self.assertRaisesRegex(AssertionError, 'Unexpected notification permission'):
+                    module.wait_label(('More options',))
+                tap.assert_not_called()
+        prompt.find('.//node[@resource-id="com.android.permissioncontroller:id/permission_message"]').set(
+            'text', 'Allow SHIVA Browser Preview to access your contacts?')
+        self.assertIsNone(module.notification_permission_point(prompt))
+        prompt = self.notification_fixture()
+        prompt.find('.//node[@resource-id="com.android.permissioncontroller:id/permission_allow_button"]').set('package', 'fake.app')
+        self.assertIsNone(module.notification_permission_point(prompt))
+
     def test_empty_bounds(self):
         tree = ET.fromstring('<hierarchy><node text="Skip" bounds="[0,0][0,0]"/></hierarchy>')
         self.assertIsNone(module.target(tree, ('Skip',)))

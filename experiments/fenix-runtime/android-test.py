@@ -61,6 +61,25 @@ def launcher_anr_point(tree):
     return None
 
 
+def notification_permission_prompt(tree):
+    """Only Android's exact notification prompt for the isolated preview."""
+    return any(node.get('package') == 'com.android.permissioncontroller'
+               and node.get('resource-id') == 'com.android.permissioncontroller:id/permission_message'
+               and node.get('text') == 'Allow SHIVA Browser Preview to send you notifications?'
+               and node.get('visible-to-user') != 'false'
+               for node in tree.iter('node'))
+
+
+def notification_permission_point(tree):
+    if not notification_permission_prompt(tree):
+        return None
+    for node in tree.iter('node'):
+        if (node.get('package') == 'com.android.permissioncontroller'
+                and node.get('resource-id') == 'com.android.permissioncontroller:id/permission_allow_button'):
+            return target(node, ('Allow',))
+    return None
+
+
 def onboarding_point(tree):
     # Decline the disposable emulator's optional default-browser role dialog.
     if any('as your default browser app?' in node.get('text', '') for node in tree.iter('node')):
@@ -87,6 +106,7 @@ def navigate(path):
 def wait_label(names, *, onboarding=False, press=False, timeout=90):
     deadline = time.monotonic() + timeout
     launcher_recovered = False
+    notification_answered = False
     while time.monotonic() < deadline:
         try:
             tree = screen()
@@ -104,6 +124,17 @@ def wait_label(names, *, onboarding=False, press=False, timeout=90):
             tap(recovery)
             time.sleep(2)
             navigate('/watch')
+            continue
+        if notification_permission_prompt(tree):
+            permission = notification_permission_point(tree)
+            if (notification_answered or permission is None
+                    or PACKAGE != 'org.shiva.video.browserpreview'
+                    or os.environ.get('ANDROID_SERIAL') != 'emulator-5554'):
+                raise AssertionError('Unexpected notification permission prompt in fixture test')
+            notification_answered = True
+            print('Allowing download notifications on isolated SHIVA preview emulator only', flush=True)
+            tap(permission)
+            time.sleep(1)
             continue
         point = target(tree, names)
         if point:
