@@ -37,7 +37,11 @@ MENU_NEW = '''        if (accessPoint == MenuAccessPoint.Browser && onShivaMedia
 
 ''' + MENU
 DRAG = '                            skipCollapsed = true\n'
-DRAG_NEW = DRAG + '                            isDraggable = args.accesspoint != MenuAccessPoint.Browser\n'
+DRAG_NEW = DRAG + '''                            isDraggable = args.accesspoint != MenuAccessPoint.Browser
+                            // The internal behavior can transition to HIDDEN even without a drag.
+                            // Browser content scrolls independently; explicit close and Back still work.
+                            isHideable = args.accesspoint != MenuAccessPoint.Browser
+'''
 SHEET_CALL = '            MenuDialogBottomSheet(\n'
 SHEET_CALL_NEW = SHEET_CALL + '                allowSheetDrag = args.accesspoint != MenuAccessPoint.Browser,\n'
 SHEET_DOC = ' * @param content The children composable to be laid out.\n'

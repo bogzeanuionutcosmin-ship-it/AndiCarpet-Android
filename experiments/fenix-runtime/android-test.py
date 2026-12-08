@@ -159,16 +159,27 @@ def assert_browser_menu_scrolls():
     assert menu is not None, 'Browser bottom sheet has not opened'
     viewport = scroll_viewport(menu)
     assert viewport is not None, 'Browser menu content has no scrollable viewport'
-    moved = False
-    for toward_start in (True, False):
+    moved = set()
+    # Start towards later rows, then reverse, then check later rows again.
+    # This exercises both directions even if the opening position is a boundary.
+    for toward_start in (False, True, False):
         before = viewport_labels(viewport[-1])
-        swipe(scroll_gesture(viewport, toward_start))
-        menu = browser_menu(screen())
-        assert menu is not None, 'Browser bottom sheet closed after scrolling'
+        gesture = scroll_gesture(viewport, toward_start)
+        direction = 'start' if toward_start else 'end'
+        print(f'Menu scroll toward {direction}: {gesture}; visible before: {before}', flush=True)
+        swipe(gesture)
+        tree = screen()
+        menu = browser_menu(tree)
+        if menu is None:
+            print(f'Menu missing; visible after: {viewport_labels(tree)}', flush=True)
+            raise AssertionError(f'Browser bottom sheet closed after scrolling toward {direction}')
         viewport = scroll_viewport(menu)
         assert viewport is not None, 'Browser menu lost its scrollable viewport after scrolling'
-        moved |= viewport_labels(viewport[-1]) != before
-    assert moved, 'Neither gesture scrolled the browser menu content'
+        after = viewport_labels(viewport[-1])
+        print(f'Menu scroll toward {direction}; visible after: {after}', flush=True)
+        if after != before:
+            moved.add(toward_start)
+    assert moved == {True, False}, 'Browser menu did not scroll in both directions'
 
 
 def scroll_to_label(names, *, in_browser_menu=False, timeout=40):

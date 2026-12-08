@@ -19,6 +19,10 @@ try:
     runtime.wait_label(('Open menu','Menu','More options','Open menu button'),press=True,timeout=40)
     runtime.assert_browser_menu_scrolls()
     print('PASS: browser menu scrolls without closing on the compact emulator', flush=True)
+    runtime.adb('shell', 'input', 'keyevent', '4')
+    runtime.wait_label(('Selector fixture active',), timeout=15)
+    assert runtime.browser_menu(runtime.screen()) is None, 'Explicit Back did not close the browser menu'
+    runtime.wait_label(('Open menu','Menu','More options','Open menu button'),press=True,timeout=40)
     runtime.scroll_to_label(('Rezoluții video SHIVA',), in_browser_menu=True, timeout=40)
     runtime.wait_label(('2160p · maxim declarat',),timeout=45)
     tree=runtime.screen()

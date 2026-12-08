@@ -72,6 +72,25 @@ class UI(unittest.TestCase):
         swipe.assert_called_once()
         tap.assert_not_called()
 
+    def test_browser_menu_scroll_probe_requires_motion_both_ways(self):
+        def menu(y):
+            return ET.fromstring(f'''<hierarchy>
+                <node resource-id="{module.PACKAGE}:id/design_bottom_sheet">
+                  <node package="{module.PACKAGE}" scrollable="true" bounds="[0,180][320,616]">
+                    <node text="Settings" bounds="[64,{y}][296,{y+24}]"/>
+                  </node>
+                </node></hierarchy>''')
+        with (patch.object(module, 'wait_label'),
+              patch.object(module, 'screen', side_effect=(menu(550), menu(400), menu(550), menu(400))),
+              patch.object(module, 'swipe') as gesture):
+            module.assert_browser_menu_scrolls()
+            self.assertEqual(gesture.call_count, 3)
+        with (patch.object(module, 'wait_label'),
+              patch.object(module, 'screen', side_effect=(menu(550), menu(400), menu(400), menu(400))),
+              patch.object(module, 'swipe')):
+            with self.assertRaisesRegex(AssertionError, 'both directions'):
+                module.assert_browser_menu_scrolls()
+
     def test_scroller_does_not_swipe_other_app_or_tiny_header(self):
         tree = ET.fromstring(f'''<hierarchy>
           <node package="other" scrollable="true" bounds="[0,0][320,640]"/>
