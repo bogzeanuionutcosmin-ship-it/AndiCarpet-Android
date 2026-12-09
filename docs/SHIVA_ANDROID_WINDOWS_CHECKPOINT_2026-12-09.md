@@ -1,0 +1,42 @@
+# SHIVA Browser & Video Downloader — checkpoint 2026-12-09
+
+Repository: `bogzeanuionutcosmin-ship-it/AndiCarpet-Android`, branch `main`.
+Baseline before this documentation commit: `974e83d9bb6f2ab0880974ff660d10143677b399`.
+Read this checkpoint and the existing [SHIVA.md](../SHIVA.md) before further work. Preserve Codex's work and all approved behavior. Recheck current HEAD, workflows and stable release feed; newer verified work takes precedence.
+
+## Owner decisions
+
+- Complete Android development, validation and stable publication FIRST. Only then start the Windows implementation.
+- Continue autonomously, without unnecessary confirmations or intermediate reports. Commit incremental verified work directly to main; do not overwrite concurrent changes or weaken tests.
+- One Android application: the owner wants an in-place update of existing SHIVA, not a second preview installed on the phone.
+- Windows: a desktop Firefox-based application, not Android emulation, with the same SHIVA functionality, Romanian UI, efficient resource use on modest PCs. Optional cross-device bookmarks/settings sync is a future possibility, not a prerequisite or approved cloud implementation.
+- No stable release merely because an experimental packaging job is green. No access-control, CAPTCHA, countdown, DRM or platform security bypass. Respect user consent, authorized media and existing signing protections.
+
+## Confirmed Android evidence
+
+| Gate | Result |
+| --- | --- |
+| Legacy WebView full runtime suite | [47967267143](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/47967267143) passed; authenticated MP4/HLS, restart/range and pause recovery among its checks. |
+| Legacy signed upgrade | Runs 47793839757, 47796439749 and 47799345966 passed upgrade from shiva-stable-1043 without publication; see SHIVA.md for exact candidate details. |
+| Native Fenix x86_64 signed preview and release lint | [48038036072](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/48038036072): both build and lint succeeded at c41c73e007d4f80bb1fd5854899c1c6eb3efeda2. Original emulator failure was superseded by the exact-APK retest below. |
+| Native complete Android emulator retest | [48046467457](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/48046467457): success, non-skipped full assertions, source-compatible test revision 236ebecd4c2f0c716c46231e059f1d302e6050b6. Artifact 16159060287, archive SHA-256 7652e822ca447dc5ffa906edf4ff3ebbc48ff2dd5a062720482f2375227f3593. |
+| ARM64 package verification | [48247845115](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/48247845115): job 148110649063 completed successfully, including retained evidence validation, verified signed non-debug ARM64 build, APK checksums and ELF64/AArch64 Gecko and MP3 libraries, retained packaging evidence. No physical ARM64 runtime test or production signing implied. |
+
+Native emulator validated synthetic first-party session creation/persistence, synthetic external-provider redirect/popup, fixed SHIVA menu scrolling both directions, declared pre-play 2160p selection and exact file SHA-256, Smart Link opt-in and verification-status UI, explicit failed HTTP download retry after process restart and missing partial, native gallery/import/favorites, image-search panel return, real trim/compressed MP4 and MP3 exports with unchanged original hash, regular bookmark/tab import consent and credential lock lifecycle. Actual Google OAuth and live search-provider transport are not established by synthetic tests.
+
+Last CI-only fix 974e83d: GitHub CLI ANSI log retrieval for ARM64 evidence; strict exact selection, ancestry, lint, artifact and runtime checks retained. No app-source change.
+
+## Android next work (not yet complete)
+
+1. Audit actual feature parity between the current production WebView app and integrated Fenix 161.0.1 preview. Use existing source and tests, do not redo verified stages unless changes affect them.
+2. Close gaps in supported clear HLS/DASH downloads, authorized public video engine, preview/source association, AdBlock and navigation preferences, translation, gallery protection, media tools, Smart Link user-driven status/redirect support, download management and other previously documented features. Determine actual gaps from code rather than assume all are absent. Keep existing data private and originals unchanged.
+3. Build a safe production migration path: existing production app ID and signing identity, monotonically increasing version code, non-destructive storage/preferences migration, upgrade over stable baseline, preserve supported bookmarks/tabs/gallery/settings. Do not copy passwords or cookies between engines or claim legacy sessions transfer. Validate app-lock and private-data isolation, failed upgrade handling, and actual installed update path. Real provider sign-in may require ordinary user sign-in; do not bypass restrictions.
+4. Require source checks, full affected emulator regression, ARM64 packaging, production-signed upgrade regression, and honest disclosure of device/provider tests still unverified. Only publish a stable release via the authorized existing workflow after applicable release gates pass. Existing stable SHIVA release last documented as shiva-stable-1043; verify actual feed (repository also hosts unrelated AndiCarpet releases). No new stable SHIVA release was published in this checkpoint.
+
+## Windows scope approved for AFTER Android
+
+Use desktop Firefox as the proposed native browser base, not an Android emulator. Audit licensing, source-build feasibility, Windows architecture/toolchain, existing reusable code and packaging before selecting details. Preserve browser-owned sign-in and secure local storage. Planned functionality: pre-play declared video detection with highest available resolution selected, multiple downloads with progress/pause/resume/retry, AdBlock, user-driven Smart Link, local gallery, player with slow playback and frame stepping, trim/compress/MP3 exports, reverse-image search, Romanian UI, signed/update verification and low-resource operation. Keep file operations bounded and originals untouched. Sync of bookmarks/settings is optional future work. No Windows implementation or build has been started or validated at this checkpoint.
+
+## Resume instruction
+
+Continue from current main, starting with the Android feature-parity and production-migration audit. Use GitHub Actions for builds; report actual results, not assumed completion. If source changes invalidate previous evidence, rerun affected gates. Keep this checkpoint and SHIVA.md current. Only after Android stable publication, proceed with Windows.

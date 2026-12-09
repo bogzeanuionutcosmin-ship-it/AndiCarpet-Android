@@ -318,3 +318,8 @@ The ARM64 packaging workflow retains its existing automatic full-preview success
 ### ARM64 evidence reader compatibility (2026-12-09)
 
 Run 48058321136 failed before compilation because GitHub CLI rejected ANSI escape sequences in the retained emulator job log. The actual successful log contains exactly one plain evidence line identifying build 48038036072 at c41c73e; the echoed shell source does not match the anchored pattern. The verifier now opts in to reading escape-containing logs only for that endpoint, keeps the raw response captured rather than displaying it, and retains the exact ASCII selection check, ancestry, lint, artifact and runtime gates. Changes to the ARM64 verifier/workflow now trigger the same verification on main. No app source or release settings changed. Hosted ARM64 validation is still required.
+
+
+### Android ARM64 verified; Windows follow-up approved (2026-12-09)
+
+ARM64 run 48247845115 completed successfully, including retained runtime evidence, non-debug signed package build, checksum and AArch64 native libraries, and packaging evidence upload. This verifies preview packaging only, not physical-device behavior or production update readiness. The owner approved developing the desktop Firefox-based SHIVA Windows version after Android completion and publication. See [continuation checkpoint](docs/SHIVA_ANDROID_WINDOWS_CHECKPOINT_2026-12-09.md) for confirmed evidence, remaining Android release gates and Windows scope. No stable release or application source changed in this documentation commit.
