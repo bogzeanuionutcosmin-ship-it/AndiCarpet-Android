@@ -68,7 +68,9 @@ for step in 'Require exact retained build and test-only changes' 'Check exact tr
   ' <<< "$job" >/dev/null
 done
 job_id="$(jq -er '.id | numbers' <<< "$job")"
-logs="$(api "actions/jobs/$job_id/logs")"
+# GitHub CLI rejects ANSI-formatted job logs by default. Capture only the
+# exact plain ASCII evidence line; never print or execute raw log content.
+logs="$(gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs")"
 # Trust only the actual emitted selection line, not the echoed shell source.
 mapfile -t selections < <(printf '%s\n' "$logs" | grep -E '^([0-9T:.-]+Z )?Eligible retained APK: run [1-9][0-9]+ at [0-9a-f]{40}$' || true)
 test "${#selections[@]}" = 1

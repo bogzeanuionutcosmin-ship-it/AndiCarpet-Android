@@ -2,7 +2,7 @@ name: SHIVA native ARM64 packaging verification
 on:
   push:
     branches: [main]
-    paths: ['experiments/fenix-runtime/arm64-evidence.json']
+    paths: ['experiments/fenix-runtime/arm64-evidence.json', 'experiments/fenix-runtime/verify-arm64-evidence.sh', '.github/workflows/fenix-arm64.yml']
   workflow_run:
     workflows: ['SHIVA isolated non-debug authentication preview']
     branches: [main]
