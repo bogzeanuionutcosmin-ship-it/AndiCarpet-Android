@@ -99,12 +99,16 @@ object ShivaMigrationPreferences {
             // Recheck the old lock and completion flags immediately before mutating the store.
             val current = withContext(Dispatchers.IO) { LegacyBrowserImport.read(context) }
             if (current.blocked || current.completed || !normalMode(fragment)) return
+            if (!plan.sameMetadata(current)) {
+                message(fragment,"Datele SHIVA s-au schimbat. Verifică și confirmă din nou importul.")
+                return
+            }
             val core = context.components.core
             val store = core.store
             val state = store.state
             val ids = state.tabs.mapTo(mutableSetOf()) { it.id }
             val now = System.currentTimeMillis()
-            val remaining = plan.tabs.filter { it.id !in ids }.map { tab ->
+            val remaining = current.tabs.filter { it.id !in ids }.map { tab ->
                 createTab(url = tab.url, id = tab.id, title = tab.title, private = false,
                     restored = true, lastAccess = now, source = SessionState.Source.Internal.NewTab)
             }
@@ -119,7 +123,7 @@ object ShivaMigrationPreferences {
             // Native storage operations, no external browser or independent download session.
             withContext(Dispatchers.IO) {
                 val storage = core.bookmarksStorage
-                for (bookmark in plan.bookmarks) {
+                for (bookmark in current.bookmarks) {
                     if (storage.getBookmarksWithUrl(bookmark.url).getOrThrow().isEmpty()) {
                         storage.addItem(BookmarkRoot.Mobile.id, bookmark.url, bookmark.title.ifBlank { bookmark.url }, null).getOrThrow()
                     }

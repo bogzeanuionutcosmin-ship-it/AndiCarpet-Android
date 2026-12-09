@@ -40,3 +40,8 @@ Use desktop Firefox as the proposed native browser base, not an Android emulator
 ## Resume instruction
 
 Continue from current main, starting with the Android feature-parity and production-migration audit. Use GitHub Actions for builds; report actual results, not assumed completion. If source changes invalidate previous evidence, rerun affected gates. Keep this checkpoint and SHIVA.md current. Only after Android stable publication, proceed with Windows.
+
+
+### Native migration consent and sensitive URL hardening (2026-12-09)
+
+The current main baseline is `96391a3`; the GitHub release feed still lists `shiva-stable-1043` as the newest stable SHIVA release. Native metadata import previously re-read the legacy snapshot but then imported the original reviewed plan even if the snapshot had changed. The import now compares the complete ordered eligible metadata (IDs, URLs, titles, bookmarks, selection, skipped count and gate flags), rejects stale consent before modifying native storage, and uses the revalidated plan. The migration-only URL filter also rejects nested percent-encoded sensitive parameter keys and explicit authentication/reset/callback paths; ordinary eligible URLs are not rewritten. Added Java regression cases for stale metadata with unchanged counts, selection changes, nested encoding, ordinary search and anchors. Source changes require a fresh native CI build, lint and affected Android regression; these new results have not yet been established. Protected legacy metadata and gallery remain gated; clear HLS/DASH, source preview and other parity gaps and production-signing upgrade remain outstanding. No stable release or Windows source change.
