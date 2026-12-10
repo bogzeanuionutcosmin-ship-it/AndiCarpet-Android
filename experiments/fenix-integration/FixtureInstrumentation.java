@@ -80,6 +80,10 @@ public final class FixtureInstrumentation extends Instrumentation {
                 verifyGallery(context);
             }else if("lock".equals(phase)){
                 if(!context.getSharedPreferences("device_lock",0).edit().putBoolean("app",true).commit())throw new IllegalStateException("Unable to seed legacy lock preference");
+            }else if("gallery-lock".equals(phase)){
+                if(!context.getSharedPreferences("device_lock",0).edit()
+                        .putBoolean("app",false).putBoolean("gallery",true).commit())
+                    throw new IllegalStateException("Unable to seed gallery-only lock preference");
             }else throw new IllegalStateException("Unsupported fixture phase");
             result.putString("stream","\nPASS: SHIVA migration fixture "+phase+"\n");finish(Activity.RESULT_OK,result);
         }catch(Exception e){result.putString("stream","\nFAIL: "+e.getClass().getSimpleName()+"\n");finish(Activity.RESULT_CANCELED,result);}

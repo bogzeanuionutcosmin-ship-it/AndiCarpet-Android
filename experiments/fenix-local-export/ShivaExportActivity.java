@@ -12,7 +12,7 @@ import android.widget.*;
 import java.util.List;
 
 /** The local export queue is in the same internal browser, gated like its gallery. */
-public final class ShivaExportActivity extends Activity {
+public final class ShivaExportActivity extends Activity implements ShivaAppProtection.LocalMediaScreen {
     private static final int BG=0xff0d1421,PANEL=0xff1a2636,BLUE=0xff2563eb,LIGHT=0xffe6eefb,MUTED=0xffa5b6cb;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout list;
@@ -21,7 +21,8 @@ public final class ShivaExportActivity extends Activity {
     private ShivaExportQueue queue;
     private String previous="";
     static void open(Context context){
-        if(!ShivaLocalMediaBridge.eligible(context))return;
+        if(!ShivaLocalMediaBridge.eligible(context)||context instanceof Activity&&
+                !ShivaAppProtection.authorized((Activity)context))return;
         Intent intent=new Intent(context,ShivaExportActivity.class);
         if(!(context instanceof Activity))intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         context.startActivity(intent);
@@ -54,12 +55,11 @@ public final class ShivaExportActivity extends Activity {
     }
     private final Runnable tick=new Runnable(){
         @Override public void run(){
-            if(!ShivaLocalMediaBridge.eligible(ShivaExportActivity.this)){finish();return;}
+            if(!ShivaAppProtection.authorized(ShivaExportActivity.this))return;
             if(list!=null)render();handler.postDelayed(this,850);
         }
     };
-    @Override protected void onResume(){
-        super.onResume();if(isFinishing()||!ShivaLocalMediaBridge.eligible(this)){finish();return;}
+    @Override public void onShivaUnlocked(){
         handler.removeCallbacks(tick);tick.run();
     }
     @Override protected void onPause(){handler.removeCallbacks(tick);super.onPause();}
@@ -80,9 +80,9 @@ public final class ShivaExportActivity extends Activity {
             if(j.active()){
                 ProgressBar p=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
                 p.setMax(100);p.setProgress(j.done);p.setIndeterminate(j.done==0);row.addView(p,new LinearLayout.LayoutParams(-1,dp(8)));
-                Button cancel=btn("Anulează");row.addView(cancel);cancel.setOnClickListener(v->new AlertDialog.Builder(this)
+                Button cancel=btn("Anulează");row.addView(cancel);cancel.setOnClickListener(v->ShivaAppProtection.showLocalDialog(this,new AlertDialog.Builder(this)
                         .setTitle("Anulezi exportul?").setMessage("Originalul rămâne neschimbat.")
-                        .setPositiveButton("Anulează",(dialog,which)->{queue.cancel(j);render();}).setNegativeButton("Continuă",null).show());
+                        .setPositiveButton("Anulează",(dialog,which)->{queue.cancel(j);render();}).setNegativeButton("Continuă",null)));
             }else if(j.state.equals("Finalizat")&&!j.uri.isEmpty()){
                 Button open=btn("Deschide fișier");row.addView(open);open.setOnClickListener(v->LocalPlayerActivity.open(this,Uri.parse(j.uri),j.title,j.mime));
             }

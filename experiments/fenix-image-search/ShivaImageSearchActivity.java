@@ -9,15 +9,17 @@ import android.view.WindowManager;
 import android.widget.Toast;
 
 /** Regular browser entry point for the existing SHIVA image search panel. */
-public final class ShivaImageSearchActivity extends Activity {
+public final class ShivaImageSearchActivity extends Activity implements ShivaAppProtection.LocalMediaScreen {
     private ReverseSearchPanel search;
+    private Uri pendingImage;
 
     public static boolean eligible(Context context) {
         return ShivaLocalMediaBridge.eligible(context);
     }
 
     public static void open(Context context) {
-        if (!eligible(context)) return;
+        if (!eligible(context) || context instanceof Activity &&
+                !ShivaAppProtection.authorized((Activity) context)) return;
         Intent intent = new Intent(context, ShivaImageSearchActivity.class);
         if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
@@ -34,17 +36,19 @@ public final class ShivaImageSearchActivity extends Activity {
             return;
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        search = new ReverseSearchPanel(this, this::openResult);
-        setContentView(search);
     }
 
-    @Override protected void onResume() {
-        super.onResume();
-        if (!eligible(this)) {
-            finish();
-            return;
+    @Override public void onShivaUnlocked() {
+        if (search == null) {
+            search = new ReverseSearchPanel(this, this::openResult);
+            setContentView(search);
         }
-        if (search != null) search.panelVisible(true);
+        search.panelVisible(true);
+        if (pendingImage != null) {
+            Uri image = pendingImage;
+            pendingImage = null;
+            search.importImage(image);
+        }
     }
 
     @Override protected void onPause() {
@@ -60,14 +64,16 @@ public final class ShivaImageSearchActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != ReverseSearchPanel.PICK_PHOTO || resultCode != RESULT_OK ||
-                search == null || data == null || !eligible(this)) return;
+                data == null) return;
         Uri uri = data.getData();
-        if (uri != null && "content".equals(uri.getScheme())) search.importImage(uri);
+        if (uri == null || !"content".equals(uri.getScheme())) return;
+        pendingImage = uri;
+        if (ShivaAppProtection.authorized(this) && hasWindowFocus()) onShivaUnlocked();
     }
 
     private void openResult(String url) {
         String safe = ReverseSearchPlan.publicLink(url);
-        if (safe == null || !eligible(this)) return;
+        if (safe == null || !ShivaAppProtection.authorized(this)) return;
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(safe)).setPackage(getPackageName());
         intent.addCategory(Intent.CATEGORY_BROWSABLE);
         try {

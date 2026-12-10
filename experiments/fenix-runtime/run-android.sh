@@ -94,4 +94,6 @@ if [[ -n "${SHIVA_FENIX_MIGRATION_TEST_APK:-}" ]]; then
   fixture_instrument verify
   fixture_instrument lock
   SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-integration/app-lock-ui-test.py
+  fixture_instrument gallery-lock
+  SHIVA_FENIX_PROBE_PACKAGE="$package" python3 experiments/fenix-integration/app-lock-ui-test.py --gallery-only
 fi

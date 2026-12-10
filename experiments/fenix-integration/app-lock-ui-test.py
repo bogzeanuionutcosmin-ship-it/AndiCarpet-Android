@@ -6,6 +6,7 @@ import importlib.util
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
 import xml.etree.ElementTree as ET
 
@@ -53,6 +54,43 @@ def invoke_credential():
     credential_screen()
 
 
+def unlock():
+    invoke_credential()
+    runtime.adb('shell', 'input', 'text', PIN)
+    runtime.adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
+
+
+def check_gallery(open_player):
+    runtime.wait_label(('Open menu', 'Menu', 'More options', 'Open menu button'), press=True, timeout=40)
+    runtime.scroll_to_label(('Galerie SHIVA',), in_browser_menu=True, timeout=40)
+    filename = ('★ SHIVA-local-fixture.png',)
+    runtime.wait_label(LOCK, timeout=30)
+    assert not runtime.target(runtime.screen(), filename), 'Locked gallery exposes a file'
+    invoke_credential()
+    runtime.adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    runtime.wait_label(LOCK, timeout=30)
+    assert not runtime.target(runtime.screen(), filename), 'Credential cancellation exposed a file'
+    unlock()
+    runtime.wait_label(filename, press=open_player, timeout=40)
+    if open_player:
+        runtime.wait_label(LOCK, timeout=30)
+        assert not runtime.target(runtime.screen(), ('SHIVA-local-fixture.png', '64×48')), 'Locked player exposes media'
+        unlock()
+        runtime.wait_label(('64×48',), timeout=30)
+        runtime.adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+        runtime.wait_label(LOCK, timeout=30)
+        assert not runtime.target(runtime.screen(), filename), 'Gallery did not relock on return from player'
+    print('PASS: protected gallery is available and stays covered until Android credential confirmation', flush=True)
+
+
+if sys.argv[1:] == ['--gallery-only']:
+    runtime.navigate('/watch')
+    runtime.wait_label(('Fixture session active',), timeout=70)
+    assert not runtime.target(runtime.screen(), LOCK), 'Gallery-only lock also covers the browser'
+    check_gallery(open_player=True)
+    sys.exit(0)
+
+
 try:
     runtime.adb('shell', 'am', 'force-stop', runtime.PACKAGE)
     runtime.navigate('/watch')
@@ -69,9 +107,7 @@ try:
     runtime.adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     require_locked()
     print('PASS: cancelling Android device credential authentication does not reveal the browser', flush=True)
-    invoke_credential()
-    runtime.adb('shell', 'input', 'text', PIN)
-    runtime.adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER')
+    unlock()
     runtime.wait_label(('Fixture session active',), timeout=70)
     assert not runtime.target(runtime.screen(), LOCK), 'Credential success did not close the gate'
     print('PASS: real Android device credential reveals the same signed-in synthetic browser session', flush=True)
@@ -83,6 +119,9 @@ try:
     runtime.navigate('/watch')
     require_locked()
     print('PASS: browser relocks on background and process restart', flush=True)
+    unlock()
+    runtime.wait_label(('Fixture session active',), timeout=70)
+    check_gallery(open_player=False)
 except Exception:
     try:
         (Path(os.environ['RUNNER_TEMP']) / 'fenix-runtime' / 'failure-ui.xml').write_text(ET.tostring(runtime.screen(), encoding='unicode'))

@@ -77,6 +77,24 @@ PLAYER_CREATE = '        super.onCreate(saved);uri=getIntent().getData();'
 PLAYER_CREATE_NEW = '        super.onCreate(saved);if(!ShivaLocalMediaBridge.eligible(this)){finish();return;}uri=getIntent().getData();'
 
 
+def replace_between(source, start, end, new):
+    if source.count(start) != 1 or source.count(end) != 1 or source.index(start) >= source.index(end):
+        raise ValueError("Unexpected local-media method context: " + start)
+    return source[:source.index(start)] + new + source[source.index(end):]
+
+
+def protect_dialogs(source):
+    # These activities use Java AlertDialogs owned by the activity. Track and
+    # secure them separately from the activity window on protected profiles.
+    import re
+    source, count = re.subn(r'new AlertDialog\.Builder\(this\)(.*?)\.show\(\);',
+                            r'ShivaAppProtection.showLocalDialog(this, new AlertDialog.Builder(this)\1);',
+                            source, flags=re.DOTALL)
+    if not count:
+        raise ValueError("Expected local media dialog")
+    return source
+
+
 def replace(text, old, new):
     if text.count(old) != 1 or new in text:
         raise ValueError("Unexpected local-media patch context: " + old[:80])
@@ -88,25 +106,41 @@ def java_source(name, source):
         source = replace(source, IMPORT_R, IMPORT_R + '\nimport org.mozilla.fenix.R;\n')
         source = replace(source, 'R.drawable.ic_back', 'R.drawable.shiva_local_back')
         source = replace(source, GALLERY_CREATE, GALLERY_CREATE_NEW)
+        source = replace(source, 'selecting,loading,locked=true,authenticating,closed;\n    private View cover;',
+                         'selecting,loading,closed;')
+        source = replace_between(source, '    private boolean protectedGallery(){',
+                                 '    @Override protected void onDestroy()',
+                                 '    @Override public void onShivaUnlocked(){refresh();}\n')
+        source = replace(source, 'if(selecting&&!locked)', 'if(selecting&&ShivaAppProtection.authorized(this))')
+        source = replace(source, 'if(loading||closed)return;', 'if(loading||closed||!ShivaAppProtection.authorized(this))return;')
+        source = protect_dialogs(source)
     elif name == "LocalPlayerActivity":
         source = replace(source, IMPORT_R, IMPORT_R + '\nimport org.mozilla.fenix.R;\n')
         source = replace(source, 'R.layout.shiva_player', 'R.layout.shiva_local_player')
         source = replace(source, PLAYER_CREATE, PLAYER_CREATE_NEW)
+        source = replace(source, 'closed,authenticating,locked=true,stepping;\n    private View cover;', 'closed,stepping;')
+        source = replace(source, '        if(name==null||name.isEmpty())name="Media SHIVA";\n',
+                         '        if(name==null||name.isEmpty())name="Media SHIVA";\n'
+                         '    }\n'
+                         '    @Override public void onShivaUnlocked(){\n'
+                         '        if(root!=null||uri==null)return;\n')
+        source = replace_between(source, '    private void lock(){', '    @Override protected void onStop()',
+                                 '    @Override public void onShivaLocked(){if(player!=null)player.pause();}\n'
+                                 '    @Override protected void onPause(){savePosition();super.onPause();}\n')
+        source = replace(source, '    private void pip(){\n',
+                         '    private void pip(){\n'
+                         '        if(ShivaAppProtection.protects(this)){toast("PiP indisponibil pentru un fișier protejat.");return;}\n')
         source = replace(source, VIDEO_ROW, VIDEO_ROW_NEW)
         source = replace(source, AUDIO_ROW, AUDIO_ROW_NEW)
         # Keep local playback, capture, PiP and metadata. No nonfunctional export
         # buttons in this internal build; the original Java player stays untouched.
-        start, end = '    private void edit(){', '    private void share(){'
-        if source.count(start) != 1 or source.count(end) != 1 or source.index(start) >= source.index(end):
-            raise ValueError("Unexpected export method context")
-        source = source[:source.index(start)] + source[source.index(end):]
+        source = replace_between(source, '    private void edit(){', '    private void share(){', '')
+        source = protect_dialogs(source)
     elif name == "MediaLibrary":
         source = replace(source, OLD_HISTORY, NEW_HISTORY)
     if name in ("GalleryActivity", "LocalPlayerActivity"):
-        # Activities can be restored by Android, independent of the menu. Gate
-        # both creation and resume while protected-window parity is incomplete.
-        source = replace(source, '@Override protected void onResume(){super.onResume();',
-                         '@Override protected void onResume(){super.onResume();if(isFinishing()||!ShivaLocalMediaBridge.eligible(this)){finish();return;}')
+        source = replace(source, 'extends Activity {',
+                         'extends Activity implements ShivaAppProtection.LocalMediaScreen {')
     if 'StreamDownloads' in source:
         raise ValueError("Legacy transfer runtime unexpectedly referenced")
     return source

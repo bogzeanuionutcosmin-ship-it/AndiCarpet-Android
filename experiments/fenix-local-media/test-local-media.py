@@ -67,13 +67,22 @@ class LocalMediaPatchTest(unittest.TestCase):
         self.assertNotIn('this::edit', result)
         self.assertNotIn('this::audio', result)
         self.assertNotIn('enqueueExport', result)
-        self.assertEqual(result.count('ShivaLocalMediaBridge.eligible(this)'), 2)
+        self.assertIn('if(!ShivaLocalMediaBridge.eligible(this)){finish();return;}', result)
+        self.assertLess(result.index('void onShivaUnlocked()'), result.index('new ExoPlayer.Builder'))
+        self.assertIn('onShivaLocked(){if(player!=null)player.pause();}', result)
+        self.assertLess(result.index('ShivaAppProtection.protects(this)'), result.index('enterPictureInPictureMode('))
 
-    def test_gate_requires_supported_android_and_no_legacy_lock(self):
+    def test_protected_gallery_uses_one_activity_gate_before_reading_media(self):
         gate = (m.LOCAL / 'ShivaLocalMediaBridge.java').read_text()
         self.assertIn('Build.VERSION.SDK_INT >= 29', gate)
-        self.assertIn('!AppLock.enabled(context, "app")', gate)
-        self.assertIn('!AppLock.enabled(context, "gallery")', gate)
+        self.assertIn('ShivaAppProtection.authorized((Activity) context)', gate)
+        source = (m.REPO / 'app/src/main/java/org/shiva/video/GalleryActivity.java').read_text()
+        result = m.java_source('GalleryActivity', source)
+        self.assertIn('implements ShivaAppProtection.LocalMediaScreen', result)
+        self.assertIn('onShivaUnlocked(){refresh();}', result)
+        self.assertIn('if(loading||closed||!ShivaAppProtection.authorized(this))return;', result)
+        self.assertEqual(result.count('ShivaAppProtection.showLocalDialog('), 2)
+        self.assertNotIn('AppLock.authenticate(', result)
 
 if __name__ == '__main__':
     unittest.main()

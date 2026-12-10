@@ -80,6 +80,7 @@ def player_source(ported, legacy):
     if legacy.count(begin) != 1 or legacy.count(end) != 1 or legacy.index(begin) >= legacy.index(end):
         raise ValueError('Missing legacy export implementation')
     methods = replace(legacy[legacy.index(begin):legacy.index(end)], OLD_QUEUE, NEW_QUEUE)
+    methods = gallery.protect_dialogs(methods)
     source = replace(source, end, methods+end)
     if 'StreamDownloads' in source: raise ValueError('Unexpected legacy transfer queue')
     return source

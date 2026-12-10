@@ -10,11 +10,11 @@ import android.widget.Toast;
 public final class ShivaLocalMediaBridge {
     private ShivaLocalMediaBridge() {}
     public static boolean eligible(Context context) {
-        return Build.VERSION.SDK_INT >= 29 &&
-                !AppLock.enabled(context, "app") && !AppLock.enabled(context, "gallery");
+        return Build.VERSION.SDK_INT >= 29;
     }
     public static void open(Context context) {
-        if (!eligible(context)) return;
+        if (!eligible(context) || context instanceof Activity &&
+                !ShivaAppProtection.authorized((Activity) context)) return;
         Intent intent = new Intent(context, GalleryActivity.class);
         if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
