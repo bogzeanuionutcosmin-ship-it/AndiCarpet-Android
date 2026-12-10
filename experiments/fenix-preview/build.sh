@@ -51,24 +51,25 @@ export JAVA_HOME="$(dirname "$(dirname "$java_bin")")"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
 bash "$repo/experiments/fenix-local-export/build-mp3.sh" "$source_dir" "$abi"
 run_mozilla() {
-  local log status
+  local log status delay
   log="$(mktemp "$RUNNER_TEMP/fenix-gradle.XXXXXX")"
-  if ./mach "$@" 2>&1 | tee "$log"; then
-    rm -f "$log"
-    return 0
-  else
-    status=$?
-  fi
-  if grep -Fq 'Received status code 429 from server: Too Many Requests' "$log" &&
-     grep -Fq 'https://repo.maven.apache.org/maven2/' "$log"; then
-    rm -f "$log"
-    echo 'Maven Central rate-limited a dependency request. Retrying the Mozilla build command once after 60 seconds.'
-    sleep 60
-    ./mach "$@"
-  else
-    rm -f "$log"
-    return "$status"
-  fi
+  for delay in 60 120 0; do
+    if ./mach "$@" 2>&1 | tee "$log"; then
+      rm -f "$log"
+      return 0
+    else
+      status=$?
+    fi
+    if ((delay == 0)) ||
+       ! grep -Fq 'Received status code 429 from server: Too Many Requests' "$log" ||
+       ! grep -Fq 'https://repo.maven.apache.org/maven2/' "$log"; then
+      break
+    fi
+    echo "Maven Central rate-limited a dependency request. Retrying the Mozilla build command after $delay seconds."
+    sleep "$delay"
+  done
+  rm -f "$log"
+  return "$status"
 }
 
 # The upstream build generates GeckoView Java sources as well as native

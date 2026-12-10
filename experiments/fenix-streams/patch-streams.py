@@ -196,10 +196,14 @@ def gecko_source(name, source):
         source = replace(source, 'package org.shiva.video;\n', 'package org.shiva.video;\n\nimport org.mozilla.fenix.R;\n')
         for icon in ('report', 'external', 'reload'):
             source = source.replace(f'R.drawable.ic_{icon}', f'R.drawable.shiva_transfer_{icon}')
-        source, count = re.subn(r'new AlertDialog\.Builder\(a\)(.*?)\.show\(\)',
-                                r'ShivaAppProtection.showLocalDialog(a,new AlertDialog.Builder(a)\1)', source, flags=re.DOTALL)
-        if count != 2:
-            raise ValueError('Expected SHIVA transfer confirmation and diagnostic dialogs')
+        source = replace(source, 'v->new AlertDialog.Builder(a).setTitle("Anulezi transferul?")',
+                         'v->ShivaAppProtection.showLocalDialog(a,new AlertDialog.Builder(a).setTitle("Anulezi transferul?")')
+        source = replace(source, '.setNegativeButton("Continuă",null).show());',
+                         '.setNegativeButton("Continuă",null)));')
+        source = replace(source, 'new AlertDialog.Builder(a).setTitle(title).setMessage(report)',
+                         'ShivaAppProtection.showLocalDialog(a,new AlertDialog.Builder(a).setTitle(title).setMessage(report)')
+        source = replace(source, '}).setNegativeButton("Închide",null).show();',
+                         '}).setNegativeButton("Închide",null));')
     elif name == 'YouTubeEngine':
         source = replace(source, 'package org.shiva.video;\n', 'package org.shiva.video;\n\nimport org.mozilla.fenix.R;\n')
     elif name == 'MediaPreview':

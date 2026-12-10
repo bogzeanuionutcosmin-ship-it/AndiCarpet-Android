@@ -1,4 +1,5 @@
 import runpy
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,6 +38,31 @@ class Streams(unittest.TestCase):
             mp3_source = port['REPO'] / 'app/src/main/java/org/shiva/video/Mp3Export.java'
             (target/'Mp3Export.java').write_text(mp3_source.read_text().replace('StreamDownloads.Job', 'ShivaExportQueue.Job'))
             port['patch'](root, include_engine=False)
+            parser = root / 'ParseJava.java'
+            parser.write_text('''
+import com.sun.source.util.JavacTask;
+import java.nio.file.Path;
+import java.util.Arrays;
+import javax.tools.*;
+
+class ParseJava {
+    public static void main(String[] args) throws Exception {
+        var compiler = ToolProvider.getSystemJavaCompiler();
+        var diagnostics = new DiagnosticCollector<JavaFileObject>();
+        try (var files = compiler.getStandardFileManager(diagnostics, null, null)) {
+            var input = files.getJavaFileObjectsFromPaths(Arrays.stream(args).map(Path::of).toList());
+            ((JavacTask) compiler.getTask(null, files, diagnostics, null, null, input)).parse();
+        }
+        for (var diagnostic : diagnostics.getDiagnostics()) {
+            if (diagnostic.getKind() == Diagnostic.Kind.ERROR) throw new AssertionError(diagnostic);
+        }
+    }
+}
+''')
+            subprocess.run(['java', str(parser), *map(str, sorted(target.glob('*.java')))], check=True)
+            panel = (target/'DownloadsPanel.java').read_text()
+            self.assertEqual(panel.count('ShivaAppProtection.showLocalDialog(a,'), 2)
+            self.assertIn('Toast.makeText(a,"Log copiat.",Toast.LENGTH_SHORT).show();', panel)
             self.assertIn('android:exported="false"', (main/'AndroidManifest.xml').read_text())
             self.assertIn('useCases.consumeHitResult(state.id)', context_menu.read_text())
             hold = (target/'ShivaImageHold.kt').read_text()
