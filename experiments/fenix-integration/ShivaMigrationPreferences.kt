@@ -1,7 +1,9 @@
 package org.mozilla.fenix.shiva
 
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
@@ -10,6 +12,7 @@ import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
@@ -21,6 +24,7 @@ import org.mozilla.fenix.HomeActivity
 import org.mozilla.fenix.ext.components
 import org.shiva.video.LegacyBrowserImport
 import org.shiva.video.LegacyBrowserImportPlan
+import org.shiva.video.ShivaAppProtection
 import org.shiva.video.ShivaUpdaterBridge
 
 /** Native regular-browser tools; deliberately no WebView, external login or cookie import. */
@@ -70,35 +74,90 @@ object ShivaMigrationPreferences {
         return !activity.browsingModeManager.mode.isPrivate
     }
 
+    private fun authorized(fragment: PreferenceFragmentCompat): Boolean {
+        val activity = fragment.activity as? HomeActivity ?: return false
+        return fragment.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+            normalMode(fragment) && ShivaAppProtection.authorized(activity)
+    }
+
     private suspend fun review(fragment: PreferenceFragmentCompat, preference: Preference) {
         if (!normalMode(fragment)) { message(fragment,"Ieși întâi din navigarea privată."); return }
+        val access = authorized(fragment)
+        if (!access) return
         val context = fragment.context ?: return
-        val plan = withContext(Dispatchers.IO) { LegacyBrowserImport.read(context) }
-        if (!fragment.isAdded) return
+        val plan = withContext(Dispatchers.IO) { LegacyBrowserImport.read(context, access) }
+        if (!authorized(fragment)) return
         when {
-            plan.blocked -> message(fragment,"Importul este blocat cât timp protecția aplicației vechi nu este integrată.")
+            plan.blocked -> message(fragment,"Deblochează SHIVA pentru a importa datele.")
             plan.completed -> { preference.summary = "Datele SHIVA au fost importate"; message(fragment,"Datele SHIVA au fost deja importate.") }
             plan.tabs.isEmpty() && plan.bookmarks.isEmpty() -> message(fragment,"Nu există date SHIVA eligibile pentru import.")
-            else -> MaterialAlertDialogBuilder(fragment.requireContext())
-                .setTitle("Importă datele SHIVA")
-                .setMessage("${plan.tabs.size} taburi, ${plan.bookmarks.size} semne de carte. " +
-                    "${plan.skipped} adrese sensibile sau neeligibile sunt omise. " +
-                    "Taburile sunt adăugate în fundal. Nu se transferă cookie-uri sau conturi. " +
-                    "Semnele de carte pot fi sincronizate dacă sincronizarea este activă.")
-                .setPositiveButton("Importă") { _, _ -> fragment.lifecycleScope.launch { performImport(fragment, preference, plan) } }
-                .setNegativeButton("Anulează", null).show()
+            else -> showReview(fragment, preference, plan)
         }
     }
 
-    private suspend fun performImport(fragment: PreferenceFragmentCompat, preference: Preference, plan: LegacyBrowserImportPlan) {
-        if (!normalMode(fragment) || !lock.tryLock()) return
+    private fun showReview(fragment: PreferenceFragmentCompat, preference: Preference, plan: LegacyBrowserImportPlan) {
+        val lifecycle = fragment.lifecycle
+        var job: Job? = null
+        val dialog = MaterialAlertDialogBuilder(fragment.requireContext())
+            .setTitle("Importă datele SHIVA")
+            .setMessage("${plan.tabs.size} taburi, ${plan.bookmarks.size} semne de carte. " +
+                "${plan.skipped} adrese sensibile sau neeligibile sunt omise. " +
+                "Conectează-te din nou pe site-urile care solicită autentificare. " +
+                "Semnele de carte pot fi sincronizate dacă sincronizarea este activă.")
+            .setPositiveButton("Importă") { _, _ ->
+                job = fragment.lifecycleScope.launch { performImport(fragment, preference, plan, false) }
+            }
+            .setNegativeButton("Anulează", null)
+            .apply {
+                if (plan.previousSelection.isNotEmpty()) {
+                    setNeutralButton("Importă și deschide tabul") { _, _ ->
+                        job = fragment.lifecycleScope.launch { performImport(fragment, preference, plan, true) }
+                    }
+                }
+            }.create()
+        val observer = object : DefaultLifecycleObserver {
+            override fun onPause(owner: LifecycleOwner) {
+                dialog.dismiss()
+                job?.cancel()
+                lifecycle.removeObserver(this)
+            }
+        }
+        lifecycle.addObserver(observer)
+        dialog.setOnDismissListener {
+            val importJob = job
+            if (importJob == null) {
+                lifecycle.removeObserver(observer)
+            } else {
+                fragment.lifecycleScope.launch {
+                    try {
+                        importJob.join()
+                    } finally {
+                        lifecycle.removeObserver(observer)
+                    }
+                }
+            }
+        }
+        if (ShivaAppProtection.enabled(fragment.requireContext())) {
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        dialog.show()
+    }
+
+    private suspend fun performImport(
+        fragment: PreferenceFragmentCompat,
+        preference: Preference,
+        plan: LegacyBrowserImportPlan,
+        selectPrevious: Boolean,
+    ) {
+        val access = authorized(fragment)
+        if (!access || !lock.tryLock()) return
         val context = fragment.context
         if (context == null) { lock.unlock(); return }
         preference.isEnabled = false
         try {
             // Recheck the old lock and completion flags immediately before mutating the store.
-            val current = withContext(Dispatchers.IO) { LegacyBrowserImport.read(context) }
-            if (current.blocked || current.completed || !normalMode(fragment)) return
+            val current = withContext(Dispatchers.IO) { LegacyBrowserImport.read(context, access) }
+            if (current.blocked || current.completed || !authorized(fragment)) return
             if (!plan.sameMetadata(current)) {
                 message(fragment,"Datele SHIVA s-au schimbat. Verifică și confirmă din nou importul.")
                 return
@@ -120,7 +179,13 @@ object ShivaMigrationPreferences {
                 check(remaining.all { added -> store.state.tabs.any { it.id == added.id } })
                 check(state.selectedTabId == null || state.selectedTabId == store.state.selectedTabId)
             }
-            // Native storage operations, no external browser or independent download session.
+            if (selectPrevious && current.previousSelection.isNotEmpty() &&
+                store.state.tabs.any { it.id == current.previousSelection && !it.content.private }
+            ) {
+                store.dispatch(TabListAction.SelectTabAction(current.previousSelection))
+                check(store.state.selectedTabId == current.previousSelection)
+            }
+            // Write the native session before marking the original snapshot imported.
             withContext(Dispatchers.IO) {
                 val storage = core.bookmarksStorage
                 for (bookmark in current.bookmarks) {
@@ -128,12 +193,11 @@ object ShivaMigrationPreferences {
                         storage.addItem(BookmarkRoot.Mobile.id, bookmark.url, bookmark.title.ifBlank { bookmark.url }, null).getOrThrow()
                     }
                 }
-                // Write the native session before marking the original snapshot imported.
                 check(core.sessionStorage.save(store.state))
                 check(LegacyBrowserImport.complete(context))
             }
             preference.summary = "Datele SHIVA au fost importate"
-            message(fragment,"Datele SHIVA au fost importate. Taburile vechi sunt în fundal.")
+            message(fragment, "Datele SHIVA au fost importate.")
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {

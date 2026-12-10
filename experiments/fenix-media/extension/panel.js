@@ -1,5 +1,17 @@
 'use strict';
 
+function shivaAdMarked(element) {
+  const marker = /(?:^|[^a-z0-9])(?:ad|ads|adslot|adplayer|adshowing|advertisement|advertising|preroll|midroll|postroll|vast|vpaid|sponsored)(?:$|[^a-z0-9])/i;
+  for (let depth = 0; element && depth < 12; depth++, element = element.parentElement) {
+    const text = [element.id, element.getAttribute('class'), element.getAttribute('aria-label')].join(' ');
+    const runningAd = element.getAttribute('data-ad-playing');
+    if (marker.test(text) || element.getAttribute('data-ad-slot') !== null ||
+        element.getAttribute('data-ad-client') !== null ||
+        (runningAd !== null && runningAd !== 'false' && runningAd !== '0')) return true;
+  }
+  return false;
+}
+
 // Only normal, explicitly declared, same-origin direct file sources. Never fetch to guess a quality.
 function collectShivaSources(doc, page) {
   let origin;
@@ -8,19 +20,21 @@ function collectShivaSources(doc, page) {
     if (parsed.protocol !== 'https:' && !(parsed.origin === 'http://127.0.0.1:18080' && ['/watch','/second','/selector'].includes(parsed.pathname))) return [];
     if (parsed.username || parsed.password || /^accounts\.google\.com$/i.test(parsed.hostname) ||
         /(?:^|\/)(?:login|log-in|signin|sign-in|oauth2?|authorize|sso|authentication|password|verify|captcha|challenge)(?:[./]|$)/i.test(parsed.pathname) ||
-        doc.querySelector('input[type="password"]')) return [];
+        doc.querySelector('input[type="password"],input[autocomplete="one-time-code"],input[autocomplete="current-password"],input[autocomplete="new-password"]')) return [];
+    if (/(?:^|\.)(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|adnxs\.com|adservice\.google\.com)$/i.test(parsed.hostname)) return [];
     origin = parsed.origin;
   } catch { return []; }
   const groups = [];
   for (const video of Array.from(doc.querySelectorAll('video')).slice(0, 16)) {
-    if (video.mediaKeys || video.hasAttribute('data-drm')) continue;
+    if (video.mediaKeys || video.hasAttribute('data-drm') || shivaAdMarked(video)) continue;
     const items = new Map();
     const add = (node, raw) => {
-      if (!raw) return;
+      if (!raw || raw.length > 16384 || shivaAdMarked(node)) return;
       try {
         const u = new URL(raw, doc.baseURI || page);
         if (u.origin !== origin || u.username || u.password || u.hash || !/\.(?:mp4|webm|m4v|ogv)$/i.test(u.pathname)) return;
-        const explicit = node.dataset?.height || node.dataset?.resolution || node.getAttribute('label') || '';
+        const explicit = node.dataset?.height || node.dataset?.resolution ||
+           node.dataset?.res || node.getAttribute('label') || node.getAttribute('size') || '';
         const number = /^(\d{3,4})p?$/i.exec(String(explicit).trim());
         let height = number ? Number(number[1]) : 0;
         if (!height && video.currentSrc === u.href) height = Number(video.videoHeight) || 0;
@@ -29,8 +43,10 @@ function collectShivaSources(doc, page) {
         if (!previous || previous.height < height) items.set(u.href, {url: u.href, height, declared: Boolean(number && height === Number(number[1]))});
       } catch { /* Ignore malformed sources. */ }
     };
-    add(video, video.getAttribute('src'));
-    for (const source of Array.from(video.querySelectorAll('source[src]')).slice(0, 16)) add(source, source.getAttribute('src'));
+    add(video, video.currentSrc);
+    for (const node of [video, ...Array.from(video.querySelectorAll('source')).slice(0, 16)]) {
+      for (const attribute of ['src', 'data-src', 'data-lazy-src']) add(node, node.getAttribute(attribute));
+    }
     if (items.size) groups.push([...items.values()].sort((a,b) => b.height - a.height));
   }
   return groups;
@@ -38,34 +54,111 @@ function collectShivaSources(doc, page) {
 
 function shivaMediaPanel(expectedPage) {
   if (window !== window.top || location.href !== expectedPage || !document.body) return 0;
+  globalThis.__shivaMediaClose?.();
   const groups = collectShivaSources(document, expectedPage);
-  // The selected page owns the resulting links. Nothing auto-downloads or changes playback.
-  const prior = globalThis.__shivaMediaOwnedPanel;
-  if (prior?.isConnected) prior.remove();
   if (!groups.length) return 0;
   const panel = document.createElement('section');
-  globalThis.__shivaMediaOwnedPanel = panel;
   panel.setAttribute('aria-label','SHIVA Media — rezoluții declarate');
   panel.style.cssText = 'box-sizing:border-box;position:relative;background:#101b2c;color:#fff;padding:16px;margin:12px;border:2px solid #377ef5;border-radius:12px;font:16px system-ui,sans-serif;';
   function text(tag, value) { const el = document.createElement(tag); el.textContent = value; return el; }
-  panel.append(text('h2','SHIVA Media: rezoluții declarate'),text('p','Alege un fișier disponibil. Descărcarea folosește sesiunea browserului. Dimensiunile sunt cele declarate de pagină.'));
+  panel.append(text('h2','SHIVA Media: rezoluții declarate'));
+  const preview = document.createElement('div');
+  let release = () => {};
+  function reset() {
+    release();
+    release = () => {};
+    preview.replaceChildren();
+  }
+  function closePanel() {
+    reset();
+    panel.remove();
+    document.removeEventListener('visibilitychange', hidePreview);
+    window.removeEventListener('pagehide', closePanel);
+    window.removeEventListener('popstate', closePanel);
+    window.removeEventListener('hashchange', closePanel);
+    if (globalThis.__shivaMediaClose === closePanel) delete globalThis.__shivaMediaClose;
+  }
+  function hidePreview() {
+    if (document.hidden) reset();
+  }
+  function openPreview(item, event) {
+    if (!event.isTrusted || location.href !== expectedPage || document.hidden) return;
+    if (!collectShivaSources(document, expectedPage).some(group => group.some(source => source.url === item.url))) return;
+    reset();
+    const player = document.createElement('video');
+    player.muted = true;
+    player.controls = true;
+    player.playsInline = true;
+    player.preload = 'auto';
+    player.style.cssText = 'display:block;width:100%;max-height:40vh;background:#000;';
+    const status = text('p','Se încarcă previzualizarea…');
+    status.setAttribute('role','status');
+    const save = text('a','Descarcă sursa previzualizată');
+    save.href = item.url;
+    save.download = '';
+    save.hidden = true;
+    let confirmed = false;
+    let active = true;
+    const timer = setTimeout(() => unavailable('Previzualizarea a expirat. Alege din nou sursa.'), 25000);
+    function unavailable(message) {
+      if (!active) return;
+      dispose();
+      status.textContent = message;
+    }
+    function dispose() {
+      if (!active) return;
+      active = false;
+      clearTimeout(timer);
+      confirmed = false;
+      save.hidden = true;
+      player.pause();
+      player.removeAttribute('src');
+      player.load();
+    }
+    release = dispose;
+    player.addEventListener('loadeddata', event => {
+      if (!active || !event.isTrusted || player.readyState < 2 || !player.videoWidth ||
+          player.currentSrc !== item.url || location.href !== expectedPage ||
+          document.hidden || !player.isConnected) return;
+      clearTimeout(timer);
+      confirmed = true;
+      status.textContent = 'Previzualizare disponibilă · ' + player.videoHeight + 'p';
+      save.hidden = false;
+    });
+    player.addEventListener('error', () => unavailable('Sursa nu poate fi previzualizată. Verifică dacă pagina mai oferă fișierul.'));
+    save.addEventListener('click', event => {
+      if (!event.isTrusted || !confirmed || location.href !== expectedPage || document.hidden) {
+        event.preventDefault();
+        return;
+      }
+      player.pause();
+    });
+    preview.append(player, status, save);
+    player.src = item.url;
+    preview.scrollIntoView({block:'start'});
+  }
+  globalThis.__shivaMediaClose = closePanel;
+  document.addEventListener('visibilitychange', hidePreview);
+  window.addEventListener('pagehide', closePanel);
+  window.addEventListener('popstate', closePanel);
+  window.addEventListener('hashchange', closePanel);
   let count = 0;
   groups.forEach((items, i) => {
     const section = document.createElement('div');
     section.append(text('h3','Video ' + (i + 1)));
     items.forEach((item, index) => {
-      const a = document.createElement('a');
-      a.href = item.url;
-      // Let the browser and response determine the real filename and enforce normal download policy.
-      a.download = '';
-      a.textContent = item.height ? item.height + 'p' + (index === 0 ? (item.declared ? ' · maxim declarat' : ' · maxim cunoscut') : '') : 'Rezoluție necunoscută';
-      a.style.cssText = 'display:block;padding:12px;margin:6px 0;background:#2461d4;color:#fff;border-radius:8px;';
-      section.append(a); count++;
+      const label = item.height ? item.height + 'p' + (index === 0 ? (item.declared ? ' · maxim declarat' : ' · maxim cunoscut') : '') : 'Rezoluție necunoscută';
+      const button = text('button', label);
+      button.type = 'button';
+      button.style.cssText = 'display:block;padding:12px;margin:6px 0;background:#2461d4;color:#fff;border-radius:8px;';
+      button.addEventListener('click', event => openPreview(item, event));
+      section.append(button); count++;
     });
     panel.append(section);
   });
   const close = text('button','Închide panoul');
-  close.type = 'button'; close.addEventListener('click', () => panel.remove()); panel.append(close);
+  close.type = 'button'; close.addEventListener('click', closePanel);
+  panel.append(preview, close);
   document.body.prepend(panel); panel.scrollIntoView({block:'start'});
   return Math.min(256,count);
 }

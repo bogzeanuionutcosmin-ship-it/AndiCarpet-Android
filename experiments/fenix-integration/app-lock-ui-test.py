@@ -90,6 +90,17 @@ if sys.argv[1:] == ['--gallery-only']:
     check_gallery(open_player=True)
     sys.exit(0)
 
+if sys.argv[1:] == ['--protected-import']:
+    runtime.navigate('/watch')
+    require_locked()
+    unlock()
+    runtime.wait_label(('Fixture session active',), timeout=70)
+    migration_spec = importlib.util.spec_from_file_location('migration', Path(__file__).with_name('migration-ui-test.py'))
+    migration = importlib.util.module_from_spec(migration_spec)
+    migration_spec.loader.exec_module(migration)
+    migration.verify_migration(select_previous=True)
+    sys.exit(0)
+
 
 try:
     runtime.adb('shell', 'am', 'force-stop', runtime.PACKAGE)

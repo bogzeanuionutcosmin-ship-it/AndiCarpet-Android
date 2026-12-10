@@ -89,7 +89,24 @@ function createFixture(mediaDir, record = () => {}, ssoConfig = null) {
       const file = path.join(mediaDir, selectorMedia.get(req.url) || 'video-2160.mp4');
       const filename = selectorMedia.has(req.url) ? 'shiva-' + req.url.split('/').pop() : 'shiva-fenix-fixture-2160.mp4';
       if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
-      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Disposition': 'attachment; filename="' + filename + '"', 'Content-Length': fs.statSync(file).size });
+      const length = fs.statSync(file).size;
+      if (selectorMedia.has(req.url) && req.headers['sec-fetch-dest'] === 'video') {
+        const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+        if (range) {
+          const start = Number(range[1]);
+          const end = range[2] ? Math.min(Number(range[2]), length - 1) : length - 1;
+          if (start > end) {
+            res.writeHead(416, {'Content-Range': 'bytes */' + length});
+            return res.end();
+          }
+          res.writeHead(206, {'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes',
+            'Content-Range': 'bytes ' + start + '-' + end + '/' + length, 'Content-Length': end - start + 1});
+          return fs.createReadStream(file, {start, end}).pipe(res);
+        }
+        res.writeHead(200, {'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': length});
+        return fs.createReadStream(file).pipe(res);
+      }
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Disposition': 'attachment; filename="' + filename + '"', 'Content-Length': length });
       return fs.createReadStream(file).pipe(res);
     }
     res.writeHead(404); res.end();

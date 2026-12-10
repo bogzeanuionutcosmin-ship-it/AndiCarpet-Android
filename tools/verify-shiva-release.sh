@@ -57,6 +57,20 @@ if grep -Fx 'application-debuggable' <<< "$badging"; then
     echo 'Stable APK is debuggable.'
     exit 1
 fi
+native_abis() {
+    unzip -Z1 "$1" | awk -F / '$1 == "lib" && NF == 3 && $3 ~ /\.so$/ { print $2 }' | LC_ALL=C sort -u
+}
+previous_abis="$(native_abis "$previous")"
+candidate_abis="$(native_abis "$candidate")"
+[[ -n "$previous_abis" && -n "$candidate_abis" ]] || {
+    echo 'Could not verify native ABI support in both APKs.'
+    exit 1
+}
+missing_abis="$(LC_ALL=C comm -23 <(printf '%s\n' "$previous_abis") <(printf '%s\n' "$candidate_abis"))"
+if [[ -n "$missing_abis" ]]; then
+    printf 'Candidate drops native architectures used by existing installations:\n%s\n' "$missing_abis"
+    exit 1
+fi
 unzip -Z1 "$candidate" | grep -Fx 'lib/arm64-v8a/libshiva_mp3.so' >/dev/null
 sha256sum "$candidate" > SHA256SUMS
 printf 'tag=%s\napk=%s\n' "$tag" "$previous" >> "${GITHUB_OUTPUT:?GitHub Actions output required}"

@@ -8,9 +8,8 @@ public final class LegacyBrowserImport {
     private static final String COMPLETE="normal_metadata_v1_complete";
     private LegacyBrowserImport(){}
 
-    public static LegacyBrowserImportPlan read(Context context){
-        // Fail closed until the complete legacy app-lock behavior has been ported.
-        if(context.getSharedPreferences("device_lock",0).getBoolean("app",false))
+    public static LegacyBrowserImportPlan read(Context context,boolean activityAuthorized){
+        if(AppLock.enabled(context,"app")&&!activityAuthorized)
             return LegacyBrowserImportPlan.unavailable(true,false);
         if(context.getSharedPreferences(PREFERENCES,0).getBoolean(COMPLETE,false))
             return LegacyBrowserImportPlan.unavailable(false,true);

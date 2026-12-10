@@ -8,6 +8,13 @@ REVISION = '33d569888c777e03a147c8318550602589eca55d'
 LOCAL = Path(__file__).resolve().parent
 APP = '        initializeWebExtensionSupport()\n'
 APP_NEW = APP + '        org.shiva.video.ShivaMediaBridge.install(components.core.engine)\n'
+LOAD = '        interceptErrorPageAction(uri)?.let {'
+LOAD_NEW = '''        org.shiva.video.ShivaSmartLinkNavigation.intercept(
+            engineSession, uri, isRedirect, isDirectNavigation, isSubframeRequest,
+        )?.let { return it }
+''' + LOAD
+ERROR = '        val improvedErrorType = improveErrorType(errorType)'
+ERROR_NEW = '        org.shiva.video.ShivaSmartLinkNavigation.error(session, uri, errorType)\n' + ERROR
 PARAM = '    moreSettingsSubmenu: @Composable () -> Unit,\n    extensionSubmenu: @Composable () -> Unit,\n) {\n    MenuFrame('
 PARAM_NEW = '    onShivaMediaClick: (() -> Unit)? = null,\n    onShivaSmartLink: (() -> Unit)? = null,\n    shivaSmartLinkEnabled: Boolean = false,\n    moreSettingsSubmenu: @Composable () -> Unit,\n    extensionSubmenu: @Composable () -> Unit,\n) {\n    MenuFrame('
 # Firefox 161 defaults to the newer, independently implemented MenuFragment.
@@ -145,14 +152,21 @@ CALL_NEW = CALL + '''                                shivaSmartLinkEnabled = org
                                 ) {
                                     {
                                         val activity = requireActivity()
-                                        val remainsCurrent = {
+                                        val remainsCurrentTab = {
                                             val current = browserStore.state.selectedTab
                                             !activity.isFinishing && !activity.isDestroyed &&
                                                 current != null && current.id == selectedTab.id && !current.content.private &&
-                                                current.content.url == selectedTab.content.url
+                                                current.engineState.engineSession === selectedTab.engineState.engineSession
+                                        }
+                                        val remainsCurrent = {
+                                            remainsCurrentTab() &&
+                                                browserStore.state.selectedTab?.content?.url == selectedTab.content.url
                                         }
                                         this@MenuDialogFragment.dismissAllowingStateLoss()
-                                        org.shiva.video.ShivaSmartLink.open(activity, selectedTab.content.url, remainsCurrent)
+                                        org.shiva.video.ShivaSmartLink.open(
+                                            activity, selectedTab.content.url, selectedTab.engineState.engineSession,
+                                            remainsCurrentTab, remainsCurrent,
+                                        )
                                     }
                                 } else null,
                                 onShivaMediaClick = if (
@@ -182,6 +196,7 @@ def patch(root):
     java = app / 'java'
     fenix = java / 'org/mozilla/fenix'
     application = fenix / 'FenixApplication.kt'
+    interceptor = fenix / 'AppRequestInterceptor.kt'
     menu = fenix / 'components/menu/compose/MainMenu.kt'
     dialog = fenix / 'components/menu/MenuDialogFragment.kt'
     sheet = fenix / 'components/menu/compose/MenuDialogBottomSheet.kt'
@@ -197,13 +212,16 @@ def patch(root):
     sheet_text = replace(sheet_text, SHEET_PARAM, '    allowSheetDrag: Boolean = true,\n' + SHEET_PARAM)
     sheet_text = replace(sheet_text, SHEET_MODIFIER, SHEET_MODIFIER_NEW)
     updates = [(application, replace(application.read_text(), APP, APP_NEW)),
+               (interceptor, replace(replace(interceptor.read_text(), LOAD, LOAD_NEW), ERROR, ERROR_NEW)),
                (menu, replace(replace(replace(menu.read_text(), PARAM, PARAM_NEW), MENU, MENU_NEW), FRAME, FRAME_NEW)),
                (toolbar, replace(toolbar.read_text(), ROUTE, ROUTE_NEW)),
                (dialog, dialog_text),
                (sheet, sheet_text)]
     legacy = LOCAL.parent.parent / 'app/src/main'
-    copies = [(LOCAL / name, java / 'org/shiva/video' / name) for name in ('ShivaMediaBridge.kt', 'ShivaSmartLink.kt')]
-    copies.append((legacy / 'java/org/shiva/video/SmartLinkProvider.java', java / 'org/shiva/video/SmartLinkProvider.java'))
+    copies = [(LOCAL / name, java / 'org/shiva/video' / name)
+              for name in ('ShivaMediaBridge.kt', 'ShivaSmartLink.kt', 'ShivaSmartLinkNavigation.kt')]
+    copies += [(legacy / 'java/org/shiva/video' / name, java / 'org/shiva/video' / name)
+               for name in ('SmartLinkProvider.java', 'SmartLinkResolver.java', 'NavigationGuard.java', 'AdBlockRules.java')]
     copies.append((legacy / 'assets/smart_link_status.js', app / 'assets/shiva-media/smart_link_status.js'))
     copies.append((legacy / 'res/drawable/ic_external.xml', app / 'res/drawable/shiva_smart_link.xml'))
     copies += [(p, app / 'assets/shiva-media' / p.name) for p in (LOCAL / 'extension').iterdir() if p.is_file()]

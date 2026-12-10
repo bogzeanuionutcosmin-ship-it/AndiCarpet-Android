@@ -9,6 +9,7 @@ class PatchTest(unittest.TestCase):
         fenix=root/'mobile/android/fenix/app/src/main/java/org/mozilla/fenix'
         (fenix/'components/menu/compose').mkdir(parents=True)
         (fenix/'FenixApplication.kt').write_text(m.APP)
+        (fenix/'AppRequestInterceptor.kt').write_text(m.LOAD+'\n'+m.ERROR)
         (fenix/'components/toolbar').mkdir()
         (fenix/'components/toolbar/BrowserToolbarMiddleware.kt').write_text(m.ROUTE)
         (fenix/'components/menu/compose/MainMenu.kt').write_text(m.PARAM+'\n'+m.MENU+'\n'+m.FRAME)
@@ -20,6 +21,9 @@ class PatchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);fenix=self.fixture(root);m.patch(root)
             self.assertIn(m.APP_NEW,(fenix/'FenixApplication.kt').read_text())
+            interceptor = (fenix/'AppRequestInterceptor.kt').read_text()
+            self.assertIn(m.LOAD_NEW, interceptor)
+            self.assertIn(m.ERROR_NEW, interceptor)
             dialog = (fenix/'components/menu/MenuDialogFragment.kt').read_text()
             sheet = (fenix/'components/menu/compose/MenuDialogBottomSheet.kt').read_text()
             toolbar = (fenix/'components/toolbar/BrowserToolbarMiddleware.kt').read_text()

@@ -31,6 +31,12 @@ test('standalone browser fixture requires persistent first-party session, serves
     assert.equal(selected.status, 200);
     assert.match(selected.headers.get('content-disposition'), /shiva-selector-2160.mp4/);
     assert.deepEqual(Buffer.from(await selected.arrayBuffer()), content);
+    const preview = await fetch(base + '/media/selector-2160.mp4', {
+      headers: {...headers, 'Sec-Fetch-Dest': 'video', Range: 'bytes=0-4'}
+    });
+    assert.equal(preview.status, 206);
+    assert.equal(preview.headers.get('content-range'), 'bytes 0-4/' + content.length);
+    assert.deepEqual(Buffer.from(await preview.arrayBuffer()), content.subarray(0,5));
     assert.match(await (await fetch(base + '/export-page', {headers})).text(), /Export fixture active/);
     const exportFile = await fetch(base + '/media/export-source.mp4', {headers});
     assert.equal(exportFile.status, 200);

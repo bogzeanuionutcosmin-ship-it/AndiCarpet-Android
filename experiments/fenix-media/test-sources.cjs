@@ -24,3 +24,16 @@ test('cross-origin, credentials, blobs, streams, DRM, auth screens are excluded'
   assert.deepEqual(collectShivaSources(doc([video([source('/a.mp4','720')])],true),page),[]);
   assert.deepEqual(collectShivaSources(normal,'http://example.test/video'),[]);
 });
+test('excludes marked ads and their sources, keeps lazy and current declarations on their player', () => {
+  const ad = {getAttribute: name => name === 'class' ? 'video-preroll' : null};
+  const lazy = {getAttribute: name => ({'data-src':'/lazy.mp4', 'size':'720'})[name] ?? null};
+  const d = doc([
+    video([source('/ad.mp4','2160')], {parentElement: ad}),
+    video([{...source('/sponsored.mp4','2160'),parentElement:ad}, lazy], {
+      videoHeight:1080, currentSrc:'https://example.test/current.mp4?quality=hd'
+    })
+  ]);
+  assert.deepEqual(collectShivaSources(d,page).map(group => group.map(item => [item.url,item.height])), [[
+    ['https://example.test/current.mp4?quality=hd',1080], ['https://example.test/lazy.mp4',720]
+  ]]);
+});

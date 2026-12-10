@@ -29,12 +29,18 @@ def scroll_to(names):
     raise AssertionError('SHIVA preference not visible: '+', '.join(names))
 
 
-runtime.wait_label(('Open menu','Menu','More options','Open menu button'),press=True,timeout=40)
-scroll_to(('Settings',))
-scroll_to(('Importă datele SHIVA',))
-runtime.wait_label(('Importă',), timeout=30)
-tree=runtime.screen()
-assert any('2 taburi, 1 semne de carte' in node.get('text','') and '1 adrese sensibile' in node.get('text','') for node in tree.iter('node')), 'Migration review count or sensitive URL filter mismatch'
-runtime.wait_label(('Importă',),press=True,timeout=15)
-runtime.wait_label(('Datele SHIVA au fost importate',),timeout=45)
-print('PASS: native Settings import consent, two background tab records, one bookmark and sensitive URL exclusion',flush=True)
+def verify_migration(select_previous=False):
+    runtime.wait_label(('Open menu','Menu','More options','Open menu button'),press=True,timeout=40)
+    scroll_to(('Settings',))
+    scroll_to(('Importă datele SHIVA',))
+    runtime.wait_label(('Importă',), timeout=30)
+    tree=runtime.screen()
+    assert any('2 taburi, 1 semne de carte' in node.get('text','') and '1 adrese sensibile' in node.get('text','') for node in tree.iter('node')), 'Migration review count or sensitive URL filter mismatch'
+    confirm = 'Importă și deschide tabul' if select_previous else 'Importă'
+    runtime.wait_label((confirm,),press=True,timeout=15)
+    runtime.wait_label(('Datele SHIVA au fost importate',),timeout=45)
+    print('PASS: native Settings import consent, two tab records, one bookmark and sensitive URL exclusion',flush=True)
+
+
+if __name__ == '__main__':
+    verify_migration()

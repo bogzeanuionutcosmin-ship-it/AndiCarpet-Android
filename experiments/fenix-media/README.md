@@ -7,11 +7,11 @@ rechecked before and during injection. No extension scan runs automatically.
 The script groups each HTML video separately, considers only explicitly
 exposed same-origin direct file sources, removes duplicates, sorts known
 resolutions descending (including not-yet-played `<source>` metadata), and
-labels unknown resolutions honestly. A user selects an ordinary browser
-`download` link. The browser handles the transfer using its own session,
-server authorization and file response, not WebView cookies or an independent
-HTTP client. No quality buttons are clicked on the underlying website and no
-media is loaded by the selector. No cookies, passwords, authorization headers,
+labels unknown resolutions honestly. The selector opens a muted browser
+preview of the chosen source. The download link appears after Gecko decodes
+the first frame. The browser handles the transfer using its own session,
+server authorization and file response. Scanning itself leaves media unloaded
+and never interacts with the underlying player's controls. No cookies, passwords, authorization headers,
 media URLs or other candidate data leave the browser through the bridge; only
 a count and opaque request ID return to native code. Current-page URL is used
 in memory to bind the request, never logged or stored by the bridge.

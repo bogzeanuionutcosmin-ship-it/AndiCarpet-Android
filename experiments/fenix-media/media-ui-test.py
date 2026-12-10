@@ -29,12 +29,16 @@ try:
     high=runtime.target(tree,('2160p · maxim declarat',));low=runtime.target(tree,('480p',))
     assert high and low and high[1]<low[1], 'All declared qualities must appear highest first before Play'
     assert not any(e['route'].startswith('/media/selector-') for e in runtime.events(events)[mark:]), 'Scan unexpectedly downloaded media'
+    assert not runtime.target(tree, ('Descarcă sursa previzualizată',)), 'Download offered before source preview'
     runtime.tap(high)
+    runtime.wait_label(('Previzualizare disponibilă · 2160p',),timeout=45)
+    download_mark=len(runtime.events(events))
+    runtime.wait_label(('Descarcă sursa previzualizată',),press=True,timeout=20)
     runtime.FILE='shiva-selector-2160.mp4'
     runtime.await_download(hashlib.sha256((work/'media/video-2160.mp4').read_bytes()).digest(),work)
-    runtime.await_event(events,'/media/selector-2160.mp4',True,after=mark)
+    runtime.await_event(events,'/media/selector-2160.mp4',True,after=download_mark)
     assert not any(e['route']=='/media/selector-480.mp4' for e in runtime.events(events)[mark:]), 'Wrong resolution downloaded'
-    print('PASS: native SHIVA menu chooses the maximum declared quality before playback and downloads exact authenticated bytes',flush=True)
+    print('PASS: native SHIVA menu lists maximum quality before playback, requires a decoded preview and downloads exact authenticated bytes',flush=True)
     # Return to the ordinary signed-in page for the following migration/lock checks.
     runtime.navigate('/watch');runtime.wait_label(('Fixture session active',),timeout=60)
     menu_button = ('Open menu', 'Menu', 'More options', 'Open menu button')
