@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
 """Pinned native browser menu, direct-source selector and short-link status for internal validation."""
 from pathlib import Path
+import argparse
+import json
 import subprocess
-import sys
 
 REVISION = '33d569888c777e03a147c8318550602589eca55d'
 LOCAL = Path(__file__).resolve().parent
 APP = '        initializeWebExtensionSupport()\n'
-APP_NEW = APP + '        org.shiva.video.ShivaMediaBridge.install(components.core.engine)\n'
+APP_NEW = APP + '''        org.shiva.video.ShivaMediaBridge.install(components.core.engine)
+        org.shiva.video.ShivaBrowserFilters.install(this, components.core.engine)
+'''
 LOAD = '        interceptErrorPageAction(uri)?.let {'
 LOAD_NEW = '''        org.shiva.video.ShivaSmartLinkNavigation.intercept(
             engineSession, uri, isRedirect, isDirectNavigation, isSubframeRequest,
         )?.let { return it }
+        if (org.shiva.video.ShivaBrowserFilters.blocksNavigation(context, uri, isDirectNavigation, isSubframeRequest)) {
+            return RequestInterceptor.InterceptionResponse.Deny
+        }
+        if (!isSubframeRequest && !isPrivateForSession(engineSession)) {
+            org.shiva.video.ShivaBrowserFilters.applyDesktop(context, engineSession, uri)
+        }
 ''' + LOAD
 ERROR = '        val improvedErrorType = improveErrorType(errorType)'
 ERROR_NEW = '        org.shiva.video.ShivaSmartLinkNavigation.error(session, uri, errorType)\n' + ERROR
 PARAM = '    moreSettingsSubmenu: @Composable () -> Unit,\n    extensionSubmenu: @Composable () -> Unit,\n) {\n    MenuFrame('
-PARAM_NEW = '    onShivaMediaClick: (() -> Unit)? = null,\n    onShivaSmartLink: (() -> Unit)? = null,\n    shivaSmartLinkEnabled: Boolean = false,\n    moreSettingsSubmenu: @Composable () -> Unit,\n    extensionSubmenu: @Composable () -> Unit,\n) {\n    MenuFrame('
+PARAM_NEW = '    onShivaAdSettings: (() -> Unit)? = null,\n    onShivaMediaClick: (() -> Unit)? = null,\n    onShivaSmartLink: (() -> Unit)? = null,\n    shivaSmartLinkEnabled: Boolean = false,\n    moreSettingsSubmenu: @Composable () -> Unit,\n    extensionSubmenu: @Composable () -> Unit,\n) {\n    MenuFrame('
 # Firefox 161 defaults to the newer, independently implemented MenuFragment.
 # SHIVA's integrated menu is MenuDialogFragment; route only the ordinary
 # browser toolbar there. Home and external/custom-tab routes remain upstream.
@@ -45,7 +54,17 @@ FRAME_NEW = """    MenuFrame(
         },
         contentModifier ="""
 MENU = '        if (accessPoint == MenuAccessPoint.Browser) {\n            ToolsAndActionsMenuGroup('
-MENU_NEW = '''        if (accessPoint == MenuAccessPoint.Browser && onShivaMediaClick != null) {
+MENU_NEW = '''        if (accessPoint == MenuAccessPoint.Browser && onShivaAdSettings != null) {
+            MenuGroup {
+                MenuItem(
+                    label = "AdBlock SHIVA",
+                    beforeIconPainter = painterResource(id = R.drawable.shiva_smart_link),
+                    onClick = onShivaAdSettings,
+                )
+            }
+        }
+
+        if (accessPoint == MenuAccessPoint.Browser && onShivaMediaClick != null) {
             MenuGroup {
                 MenuItem(
                     label = "Rezoluții video SHIVA",
@@ -146,7 +165,35 @@ SHEET_MODIFIER_NEW = '''                    .then(
                         },
                     )'''
 CALL = '                            MainMenu(\n                                accessPoint = args.accesspoint,\n'
+DESKTOP_MENU = '''                                onSwitchToDesktopSiteMenuClick = {
+                                    if (isDesktopMode) {'''
+DESKTOP_MENU_NEW = '''                                onSwitchToDesktopSiteMenuClick = {
+                                    val current = browserStore.state.selectedTab
+                                    if (args.accesspoint == MenuAccessPoint.Browser && current != null &&
+                                        current.id == selectedTab?.id && !current.content.private
+                                    ) {
+                                        org.shiva.video.ShivaBrowserFilters.rememberDesktop(
+                                            context, current.engineState.engineSession, current.content.url, !isDesktopMode,
+                                        )
+                                    }
+                                    if (isDesktopMode) {'''
 CALL_NEW = CALL + '''                                shivaSmartLinkEnabled = org.shiva.video.ShivaSmartLink.enabled(context),
+                                onShivaAdSettings = if (
+                                    args.accesspoint == MenuAccessPoint.Browser && selectedTab != null && !selectedTab.content.private
+                                ) {
+                                    {
+                                        val activity = requireActivity()
+                                        val remainsCurrent = {
+                                            val current = browserStore.state.selectedTab
+                                            current != null && current.id == selectedTab.id && !current.content.private &&
+                                                current.content.url == selectedTab.content.url
+                                        }
+                                        this@MenuDialogFragment.dismissAllowingStateLoss()
+                                        org.shiva.video.ShivaBrowserFilters.open(
+                                            activity, selectedTab.content.url, selectedTab.engineState.engineSession, remainsCurrent,
+                                        )
+                                    }
+                                } else null,
                                 onShivaSmartLink = if (
                                     args.accesspoint == MenuAccessPoint.Browser && selectedTab != null && !selectedTab.content.private
                                 ) {
@@ -191,7 +238,7 @@ def replace(text, old, new):
     return text.replace(old, new, 1)
 
 
-def patch(root):
+def patch(root, production=False):
     app = root / 'mobile/android/fenix/app/src/main'
     java = app / 'java'
     fenix = java / 'org/mozilla/fenix'
@@ -202,6 +249,11 @@ def patch(root):
     sheet = fenix / 'components/menu/compose/MenuDialogBottomSheet.kt'
     toolbar = fenix / 'components/toolbar/BrowserToolbarMiddleware.kt'
     dialog_text = replace(dialog.read_text(), CALL, CALL_NEW)
+    if dialog_text.count(DESKTOP_MENU) != 2:
+        raise ValueError('Unexpected desktop toggle context')
+    # MainMenu's browser callback is encountered after the custom-tab callback.
+    point = dialog_text.rindex(DESKTOP_MENU)
+    dialog_text = dialog_text[:point] + dialog_text[point:].replace(DESKTOP_MENU, DESKTOP_MENU_NEW, 1)
     for old, new in ((DIALOG_IMPORT, DIALOG_IMPORT_NEW), (WINDOW_IMPORT, WINDOW_IMPORT_NEW),
                      (WINDOW_FEATURE_IMPORT, WINDOW_FEATURE_IMPORT_NEW), (CREATE, CREATE_NEW),
                      (START, START_NEW), (CONFIG, CONFIG_NEW), (VIEW, VIEW_NEW)):
@@ -219,15 +271,25 @@ def patch(root):
                (sheet, sheet_text)]
     legacy = LOCAL.parent.parent / 'app/src/main'
     copies = [(LOCAL / name, java / 'org/shiva/video' / name)
-              for name in ('ShivaMediaBridge.kt', 'ShivaSmartLink.kt', 'ShivaSmartLinkNavigation.kt')]
+              for name in ('ShivaMediaBridge.kt', 'ShivaSmartLink.kt', 'ShivaSmartLinkNavigation.kt', 'ShivaBrowserFilters.kt')]
     copies += [(legacy / 'java/org/shiva/video' / name, java / 'org/shiva/video' / name)
-               for name in ('SmartLinkProvider.java', 'SmartLinkResolver.java', 'NavigationGuard.java', 'AdBlockRules.java')]
+               for name in ('SmartLinkProvider.java', 'SmartLinkResolver.java', 'NavigationGuard.java',
+                            'AdBlockRules.java', 'MediaSelection.java')]
     copies.append((legacy / 'assets/smart_link_status.js', app / 'assets/shiva-media/smart_link_status.js'))
     copies.append((legacy / 'res/drawable/ic_external.xml', app / 'res/drawable/shiva_smart_link.xml'))
     copies += [(p, app / 'assets/shiva-media' / p.name) for p in (LOCAL / 'extension').iterdir() if p.is_file()]
+    copies += [(p, app / 'assets/shiva-filters' / p.name) for p in (LOCAL / 'filters').iterdir() if p.is_file()]
     ids = app / 'res/values/shiva_browser_menu_ids.xml'
     if ids.exists() or any(dst.exists() for _,dst in copies): raise ValueError('Media integration already exists')
     contents = [(dst, src.read_bytes()) for src,dst in copies]
+    if production:
+        manifest_path = app / 'assets/shiva-media/manifest.json'
+        for i, (dst, data) in enumerate(contents):
+            if dst == manifest_path:
+                manifest = json.loads(data)
+                manifest["permissions"].remove("http://127.0.0.1/*")
+                contents[i] = (dst, (json.dumps(manifest, indent=2) + '\n').encode())
+                break
     for dst,data in contents:
         dst.parent.mkdir(parents=True, exist_ok=True); dst.write_bytes(data)
     ids.parent.mkdir(parents=True, exist_ok=True)
@@ -236,8 +298,12 @@ def patch(root):
 
 
 if __name__ == '__main__':
-    root = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('source', type=Path)
+    parser.add_argument('--production', action='store_true')
+    args = parser.parse_args()
+    root = args.source.resolve()
     if subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip() != REVISION:
         raise ValueError('Unexpected source revision')
-    patch(root)
+    patch(root, production=args.production)
     print('SHIVA direct-file resolution and short-link status installed (internal build only).')

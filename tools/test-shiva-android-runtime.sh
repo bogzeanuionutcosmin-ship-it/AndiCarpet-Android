@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Debug-only Android test. No production package/cookies, signing or publication.
+# Disposable Android emulator. A signed APK is installed only for explicit upgrade validation.
 set -euo pipefail
+if [[ "${SHIVA_FENIX_SIGNED_UPGRADE:-false}" == true ]]; then
+  test -f "${SHIVA_BASELINE_APK:?signed stable baseline required}"
+  test -f SHIVA-Video-Downloader.apk
+fi
 test -e /dev/kvm
 sudo chmod a+rw /dev/kvm
 emulator_bin="$ANDROID_HOME/emulator/emulator"
@@ -44,6 +48,7 @@ while ((SECONDS<deadline)); do
 done
 if [[ "$booted" != true ]]; then echo "Emulator did not boot in 300 seconds"; exit 1; fi
 timeout --kill-after=5s 20s adb -s emulator-5554 shell input keyevent 82
+if [[ "${SHIVA_FENIX_SIGNED_UPGRADE:-false}" != true ]]; then
 timeout --kill-after=5s 180s adb -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk
 timeout --kill-after=5s 120s adb -s emulator-5554 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 timeout --kill-after=5s 30s adb -s emulator-5554 shell pm clear org.shiva.video.debug
@@ -110,6 +115,7 @@ if grep -Fxq 'pause-resumed' "$fixture/events"; then
   echo 'A user-paused transfer resumed unexpectedly after restart'
   exit 1
 fi
+fi
 
 # Opt-in stable publication: exercise the exact release APK with the installed stable app.
 if [[ -n "${SHIVA_BASELINE_APK:-}" ]]; then
@@ -132,7 +138,12 @@ if [[ -n "${SHIVA_BASELINE_APK:-}" ]]; then
   sha256sum --strict -c SHA256SUMS
   stable_adb install -r SHIVA-Video-Downloader.apk
   test "$(install_time)" = "$first_installed"
-  launch_stable
-  python3 tools/check-shiva-upgrade-state.py verify
+  if [[ "${SHIVA_FENIX_SIGNED_UPGRADE:-false}" == true ]]; then
+    export ANDROID_SERIAL=emulator-5554
+    python3 tools/check-shiva-upgrade-state.py verify-fenix
+  else
+    launch_stable
+    python3 tools/check-shiva-upgrade-state.py verify
+  fi
   echo 'PASS: signed release installed over the previous stable APK and launched'
 fi

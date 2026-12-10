@@ -5,6 +5,8 @@ set -euo pipefail
 candidate="${1:?candidate APK required}"
 version="${2:?candidate Android version code required}"
 previous="${3:?output path for previous stable APK required}"
+mode="${4:-release}"
+[[ "$mode" == release || "$mode" == x86_64-upgrade-test ]]
 owner_repo='bogzeanuionutcosmin-ship-it/AndiCarpet-Android'
 package='org.shiva.video'
 apk_name='SHIVA-Video-Downloader.apk'
@@ -67,10 +69,17 @@ candidate_abis="$(native_abis "$candidate")"
     exit 1
 }
 missing_abis="$(LC_ALL=C comm -23 <(printf '%s\n' "$previous_abis") <(printf '%s\n' "$candidate_abis"))"
-if [[ -n "$missing_abis" ]]; then
+if [[ "$mode" == x86_64-upgrade-test ]]; then
+    test "$candidate_abis" = x86_64
+    libraries="$(unzip -Z1 "$candidate")"
+    grep -Fx 'lib/x86_64/libxul.so' <<< "$libraries" >/dev/null
+    grep -Fx 'lib/x86_64/libshiva_mp3.so' <<< "$libraries" >/dev/null
+elif [[ -n "$missing_abis" ]]; then
     printf 'Candidate drops native architectures used by existing installations:\n%s\n' "$missing_abis"
     exit 1
 fi
-unzip -Z1 "$candidate" | grep -Fx 'lib/arm64-v8a/libshiva_mp3.so' >/dev/null
+if [[ "$mode" == release ]]; then
+    unzip -Z1 "$candidate" | grep -Fx 'lib/arm64-v8a/libshiva_mp3.so' >/dev/null
+fi
 sha256sum "$candidate" > SHA256SUMS
 printf 'tag=%s\napk=%s\n' "$tag" "$previous" >> "${GITHUB_OUTPUT:?GitHub Actions output required}"

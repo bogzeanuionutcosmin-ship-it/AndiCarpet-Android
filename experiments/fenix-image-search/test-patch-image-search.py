@@ -13,6 +13,9 @@ class ImageSearchPatch(unittest.TestCase):
         (menu / 'compose').mkdir(parents=True)
         (menu / 'compose/MainMenu.kt').write_text(patch['MENU_PARAM'] + patch['MENU_ANCHOR'])
         (menu / 'MenuDialogFragment.kt').write_text(patch['DIALOG_ANCHOR'])
+        browser = app / 'java/org/mozilla/fenix/browser/BrowserFragment.kt'
+        browser.parent.mkdir()
+        browser.write_text(patch['BROWSER_CANDIDATE'] + patch['BROWSER_METHOD'])
         (app / 'AndroidManifest.xml').write_text(patch['MANIFEST_ANCHOR'])
         return app, menu
 
@@ -26,6 +29,11 @@ class ImageSearchPatch(unittest.TestCase):
             self.assertIn('android:exported="false"', (app / 'AndroidManifest.xml').read_text())
             panel = (app / 'java/org/shiva/video/ReverseSearchPanel.java').read_text()
             self.assertIn('import org.mozilla.fenix.R;', panel)
+            self.assertIn('if(visible&&offerSearch)requestSearch();', panel)
+            self.assertIn('prepareImage(()->SearchImage.prepare(a.getApplicationContext(),source),false);', panel)
+            browser = (app / 'java/org/mozilla/fenix/browser/BrowserFragment.kt').read_text()
+            self.assertIn('!tab.content.private', browser)
+            self.assertIn('Caută imaginea în SHIVA', browser)
             for icon in patch['ICONS']:
                 self.assertIn(f'R.drawable.shiva_search_{icon}', panel)
                 self.assertTrue((app / f'res/drawable/shiva_search_{icon}.xml').is_file())

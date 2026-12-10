@@ -17,10 +17,11 @@ class IntegrationPatch(unittest.TestCase):
             settings.parent.mkdir(parents=True)
             settings.write_text('fun onCreatePreferences() {\n'+module.ANCHOR+'}\n')
             (source / 'org/mozilla/fenix/FenixApplication.kt').write_text(module.APP_ANCHOR)
-            (source / 'org/mozilla/fenix/HomeActivity.kt').write_text(module.SECURE_ANCHOR)
+            (source / 'org/mozilla/fenix/HomeActivity.kt').write_text(module.SECURE_ANCHOR + '\n' + module.TRANSLATION_ANCHOR)
             module.patch(root)
             self.assertIn(module.APP_INSERT, (source / 'org/mozilla/fenix/FenixApplication.kt').read_text())
             self.assertIn(module.SECURE_INSERT, (source / 'org/mozilla/fenix/HomeActivity.kt').read_text())
+            self.assertIn(module.TRANSLATION_INSERT, (source / 'org/mozilla/fenix/HomeActivity.kt').read_text())
             self.assertEqual(settings.read_text().count(module.INSERT), 1)
             for name in module.ORIGINAL:
                 self.assertEqual((module.SHIVA / name).read_bytes(), (source / 'org/shiva/video' / name).read_bytes())

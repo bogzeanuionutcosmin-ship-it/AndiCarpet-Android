@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createDemoSso } = require('./demo-sso.cjs');
 
-const pages = new Set(['/watch', '/second', '/selector', '/retry-page', '/export-page', '/short-link-demo']);
+const pages = new Set(['/watch', '/second', '/selector', '/retry-page', '/export-page', '/short-link-demo', '/image-search']);
+const searchPng = 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGNQSbxCU8QwasGoBaMWjFowasGoBaMWjFowNCwAABDHCz2GcSWlAAAAAElFTkSuQmCC';
 const media = '/media/video-2160.mp4';
 const selectorMedia = new Map([['/media/selector-2160.mp4', 'video-2160.mp4'], ['/media/selector-480.mp4', 'video-480.mp4']]);
 const session = 'shiva_fenix_fixture=demo';
@@ -62,6 +63,11 @@ function createFixture(mediaDir, record = () => {}, ssoConfig = null) {
     }
     if (pages.has(req.url)) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      if (req.url === '/image-search') {
+        return res.end(authorized
+          ? '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><h1>Image search fixture active</h1><img alt="Synthetic SHIVA image" width="160" height="120" src="data:image/png;base64,' + searchPng + '">'
+          : '<h1>Fixture signed out</h1>');
+      }
       if (req.url === '/export-page') {
         return res.end(authorized
           ? '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><h1>Export fixture active</h1><p><a href="/media/export-source.mp4" download>Download export fixture</a></p>'

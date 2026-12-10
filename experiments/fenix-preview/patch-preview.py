@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Build-only isolated, non-debug identity/privacy patch for a local Fenix preview.
+"""SHIVA release identity/privacy patch for the preview and signed upgrade test.
 No OAuth, cookie, user-agent, TLS, credential storage, or browser security changes.
 """
 from pathlib import Path
+import argparse
 import re
 import subprocess
-import sys
 import xml.etree.ElementTree as ET
 
 REVISION = '33d569888c777e03a147c8318550602589eca55d'
@@ -19,7 +19,7 @@ def replace_once(text, old, new):
     return text.replace(old, new, 1)
 
 
-def patch(root, icon):
+def patch(root, icon, upgrade_version=None):
     app = root / 'mobile/android/fenix/app'
     gradle = app / 'build.gradle'
     main_manifest = app / 'src/main/AndroidManifest.xml'
@@ -31,8 +31,22 @@ def patch(root, icon):
         raise ValueError('Preview identity already applied')
     source = gradle.read_text()
     source = replace_once(source, 'applicationId "org.mozilla"', 'applicationId "org.shiva.video"')
-    source = replace_once(source, 'applicationIdSuffix ".firefox"', 'applicationIdSuffix ".browserpreview"\n            debuggable false')
-    source = replace_once(source, 'def deepLinkSchemeValue = "fenix"', 'def deepLinkSchemeValue = "shiva-browser-preview"')
+    suffix = '.browserpreview' if upgrade_version is None else ''
+    deep_link = 'shiva-browser-preview' if upgrade_version is None else 'shiva'
+    label = LABEL if upgrade_version is None else 'SHIVA Video Downloader'
+    source = replace_once(source, 'applicationIdSuffix ".firefox"', f'applicationIdSuffix "{suffix}"\n            debuggable false')
+    source = replace_once(source, 'def deepLinkSchemeValue = "fenix"', f'def deepLinkSchemeValue = "{deep_link}"')
+    if upgrade_version is not None:
+        if not 1043 < upgrade_version < 1_000_000_000:
+            raise ValueError('SHIVA Android version must be higher than 1043')
+        source = replace_once(source, 'minSdk config.minSdkVersion', 'minSdk 29')
+        source = replace_once(
+            source, 'def versionCodeOverride = Config.generateFennecVersionCode(abi)',
+            f'def versionCodeOverride = {upgrade_version}',
+        )
+        version_output = 'output.versionName.set(versionName)\n                output.versionCode.set(versionCodeOverride)'
+        source = replace_once(source, version_output,
+                              version_output.replace('set(versionName)', f'set("0.5.{upgrade_version - 1000}")'))
     source = replace_once(source, "buildConfigField 'boolean', 'CRASH_REPORTING', 'true'", "buildConfigField 'boolean', 'CRASH_REPORTING', 'false'")
     source = replace_once(source, "buildConfigField 'boolean', 'TELEMETRY', 'true'", "buildConfigField 'boolean', 'TELEMETRY', 'false'")
     # The release variant must not share an Android identity with Mozilla Firefox.
@@ -54,7 +68,7 @@ def patch(root, icon):
     xml, count = re.subn(r'android:(icon|roundIcon)="@mipmap/ic_launcher[^\"]*"', r'android:\1="@drawable/shiva_preview_icon"', xml)
     if count < 2:
         raise ValueError('Launcher icon context mismatch')
-    strings = replace_once(release_strings.read_text(), '<string name="app_name" translatable="false">Firefox</string>', f'<string name="app_name" translatable="false">{LABEL}</string>')
+    strings = replace_once(release_strings.read_text(), '<string name="app_name" translatable="false">Firefox</string>', f'<string name="app_name" translatable="false">{label}</string>')
     config = settings.read_text()
     config = replace_once(config, 'appContext.getPreferenceKey(R.string.pref_key_telemetry),\n            default = true,', 'appContext.getPreferenceKey(R.string.pref_key_telemetry),\n            default = false,')
     config = replace_once(config, 'val isRemoteDebuggingEnabled by\n        booleanPreference(\n            appContext.getPreferenceKey(R.string.pref_key_remote_debugging),\n            default = false,\n        )', 'val isRemoteDebuggingEnabled: Boolean\n        get() = false // Remote debugging is unavailable in this authentication preview.')
@@ -68,13 +82,18 @@ def patch(root, icon):
 
 
 def main():
-    root = Path(sys.argv[1]).resolve(); icon = Path(sys.argv[2]).resolve()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('source', type=Path)
+    parser.add_argument('icon', type=Path)
+    parser.add_argument('--upgrade-version', type=int)
+    args = parser.parse_args()
+    root = args.source.resolve(); icon = args.icon.resolve()
     if subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip() != REVISION:
         raise ValueError('Unexpected upstream source revision')
     if subprocess.check_output(['git','-C',str(root),'status','--porcelain'],text=True).strip():
         raise ValueError('Source checkout must be clean')
-    patch(root, icon)
-    print('Isolated non-debug preview identity:', PACKAGE)
+    patch(root, icon, args.upgrade_version)
+    print('SHIVA non-debug identity:', PACKAGE if args.upgrade_version is None else 'org.shiva.video')
 
 
 if __name__ == '__main__':

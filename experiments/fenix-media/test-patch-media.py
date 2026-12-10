@@ -13,7 +13,7 @@ class PatchTest(unittest.TestCase):
         (fenix/'components/toolbar').mkdir()
         (fenix/'components/toolbar/BrowserToolbarMiddleware.kt').write_text(m.ROUTE)
         (fenix/'components/menu/compose/MainMenu.kt').write_text(m.PARAM+'\n'+m.MENU+'\n'+m.FRAME)
-        (fenix/'components/menu/MenuDialogFragment.kt').write_text(m.DIALOG_IMPORT + m.WINDOW_IMPORT + m.WINDOW_FEATURE_IMPORT + m.CREATE + '\n' + m.START + m.CONFIG + m.VIEW + m.SHEET_CALL + m.CALL)
+        (fenix/'components/menu/MenuDialogFragment.kt').write_text(m.DIALOG_IMPORT + m.WINDOW_IMPORT + m.WINDOW_FEATURE_IMPORT + m.CREATE + '\n' + m.START + m.CONFIG + m.VIEW + m.SHEET_CALL + m.DESKTOP_MENU + '\n' + m.CALL + m.DESKTOP_MENU)
         (fenix/'components/menu/compose/MenuDialogBottomSheet.kt').write_text(
             m.SHEET_DOC + m.SHEET_PARAM + m.SHEET_MODIFIER)
         return fenix
@@ -46,6 +46,8 @@ class PatchTest(unittest.TestCase):
             main=root/'mobile/android/fenix/app/src/main'
             self.assertTrue((main/'assets/shiva-media/manifest.json').exists())
             self.assertTrue((main/'assets/shiva-media/smart_link_status.js').exists())
+            self.assertTrue((main/'assets/shiva-filters/manifest.json').exists())
+            self.assertTrue((main/'java/org/shiva/video/ShivaBrowserFilters.kt').exists())
             self.assertTrue((main/'java/org/shiva/video/SmartLinkProvider.java').exists())
             bridge = (main/'java/org/shiva/video/ShivaMediaBridge.kt').read_text()
             # GeckoPort wrappers are recreated for every callback; never compare them directly.

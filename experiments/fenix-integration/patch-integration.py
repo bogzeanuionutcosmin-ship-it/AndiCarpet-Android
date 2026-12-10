@@ -21,6 +21,8 @@ APP_ANCHOR = '        super.onCreate()\n        initializeFenixProcess()\n'
 APP_INSERT = '        super.onCreate()\n        org.shiva.video.ShivaAppProtection.install(this)\n        initializeFenixProcess()\n'
 SECURE_ANCHOR = '        if (mode == BrowsingMode.Private && !components.settings.shouldSecureModeBeOverridden) {'
 SECURE_INSERT = '        if (org.shiva.video.ShivaAppProtection.enabled(this) ||\n            (mode == BrowsingMode.Private && !components.settings.shouldSecureModeBeOverridden)) {'
+TRANSLATION_ANCHOR = '        restorePendingSendToDevicesTab(savedInstanceState)\n'
+TRANSLATION_INSERT = '        org.shiva.video.ShivaAutomaticTranslation.attach(this)\n'
 
 
 def patch(root):
@@ -32,11 +34,13 @@ def patch(root):
     application = app / 'org/mozilla/fenix/FenixApplication.kt'
     home = app / 'org/mozilla/fenix/HomeActivity.kt'
     application_source, home_source = application.read_text(), home.read_text()
-    if application_source.count(APP_ANCHOR) != 1 or home_source.count(SECURE_ANCHOR) != 1:
+    if (application_source.count(APP_ANCHOR) != 1 or home_source.count(SECURE_ANCHOR) != 1
+            or home_source.count(TRANSLATION_ANCHOR) != 1):
         raise ValueError('Unexpected native application-lock context')
     copies = [(SHIVA / name, app / 'org/shiva/video' / name) for name in ORIGINAL]
     copies += [(LOCAL / name, app / 'org/shiva/video' / name) for name in INTEGRATION]
     copies += [(LOCAL / 'ShivaMigrationPreferences.kt', app / 'org/mozilla/fenix/shiva/ShivaMigrationPreferences.kt')]
+    copies += [(LOCAL / 'ShivaAutomaticTranslation.kt', app / 'org/shiva/video/ShivaAutomaticTranslation.kt')]
     if any(dst.exists() for _, dst in copies):
         raise ValueError('SHIVA integration destinations already exist')
     # Validate all inputs before modifying the upstream source.
@@ -46,7 +50,8 @@ def patch(root):
         dst.write_bytes(content)
     settings.write_text(original.replace(ANCHOR, ANCHOR+INSERT, 1))
     application.write_text(application_source.replace(APP_ANCHOR, APP_INSERT, 1))
-    home.write_text(home_source.replace(SECURE_ANCHOR, SECURE_INSERT, 1))
+    home.write_text(home_source.replace(SECURE_ANCHOR, SECURE_INSERT, 1)
+                    .replace(TRANSLATION_ANCHOR, TRANSLATION_ANCHOR + TRANSLATION_INSERT, 1))
 
 
 if __name__ == '__main__':

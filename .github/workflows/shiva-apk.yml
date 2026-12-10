@@ -15,6 +15,11 @@ on:
         required: false
         type: boolean
         default: false
+      validate_fenix_upgrade:
+        description: "Test a production-signed Fenix x86_64 upgrade on the disposable emulator"
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -22,8 +27,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch' || !inputs.validate_fenix_upgrade || inputs.publish || inputs.validate_signed
     runs-on: ubuntu-24.04
     steps:
+      - name: Require independent Fenix upgrade validation
+        if: inputs.validate_fenix_upgrade
+        run: |
+          echo 'Run Fenix upgrade validation with both other options disabled.'
+          exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
@@ -137,3 +148,66 @@ jobs:
             check_release true
           gh release edit "$TAG" --draft=false --latest=false
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | check_release false
+
+  validate-fenix-upgrade:
+    if: github.event_name == 'workflow_dispatch' && inputs.validate_fenix_upgrade && !inputs.publish && !inputs.validate_signed
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reserve space for the pinned Firefox build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/lib/android/sdk/ndk
+          df -h "$RUNNER_TEMP"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/shiva-fenix-preview/.git
+          key: fenix-public-git-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('experiments/fenix-preview/prepare-source.sh') }}
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-cleanup: never
+      - name: Assemble Fenix with the existing Android application ID
+        timeout-minutes: 65
+        run: |
+          export SHIVA_FENIX_UPGRADE_VERSION=$((1000 + GITHUB_RUN_NUMBER))
+          bash experiments/fenix-preview/build.sh x86_64 apk
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 emulator system-images;android-35;google_apis;x86_64"
+      - name: Install Linux emulator runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6
+      - name: Sign the emulator candidate with the existing identity
+        env:
+          SHIVA_SIGNING_MASTER: ${{ secrets.SHIVA_SIGNING_MASTER }}
+        run: |
+          set -euo pipefail
+          [[ "${#SHIVA_SIGNING_MASTER}" -ge 32 && "$SHIVA_SIGNING_MASTER" != *$'\n'* && "$SHIVA_SIGNING_MASTER" != *$'\r'* ]]
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/shiva-upgrade-key.XXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -pass env:SHIVA_SIGNING_MASTER -in signing/shiva-release.p12.enc -out "$key"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias shiva \
+            --ks-pass env:SHIVA_SIGNING_MASTER --key-pass env:SHIVA_SIGNING_MASTER \
+            --out SHIVA-Video-Downloader.apk "$RUNNER_TEMP/shiva-fenix-upgrade/unsigned-aligned.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 SHIVA-Video-Downloader.apk
+      - name: Verify the exact APK against the public stable release
+        id: baseline-fenix
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/verify-shiva-release.sh SHIVA-Video-Downloader.apk "$((1000 + GITHUB_RUN_NUMBER))" "$RUNNER_TEMP/previous-shiva.apk" x86_64-upgrade-test
+      - name: Install the signed Fenix APK over the previous stable release
+        timeout-minutes: 18
+        env:
+          SHIVA_FENIX_SIGNED_UPGRADE: 'true'
+          SHIVA_BASELINE_APK: ${{ steps.baseline-fenix.outputs.apk }}
+        run: bash tools/test-shiva-android-runtime.sh

@@ -9,6 +9,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ import org.mozilla.fenix.ext.components
 import org.shiva.video.LegacyBrowserImport
 import org.shiva.video.LegacyBrowserImportPlan
 import org.shiva.video.ShivaAppProtection
+import org.shiva.video.ShivaAutomaticTranslation
 import org.shiva.video.ShivaUpdaterBridge
 
 /** Native regular-browser tools; deliberately no WebView, external login or cookie import. */
@@ -39,6 +41,20 @@ object ShivaMigrationPreferences {
             order = 0
         }
         fragment.preferenceScreen.addPreference(category)
+        category.addPreference(SwitchPreferenceCompat(context).apply {
+            key = "shiva_auto_translate_english"
+            title = "Traducere automată în engleză"
+            isPersistent = false
+            isChecked = ShivaAutomaticTranslation.enabled(context)
+            setOnPreferenceChangeListener { _, value ->
+                if (!authorized(fragment) || value !is Boolean) {
+                    false
+                } else {
+                    ShivaAutomaticTranslation.setEnabled(context, value)
+                    true
+                }
+            }
+        })
         val migration = Preference(context).apply {
             key = "shiva_import_normal_metadata"
             title = "Importă datele SHIVA"

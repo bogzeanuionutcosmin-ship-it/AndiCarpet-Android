@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Exercise real preferences and browser state on the signed upgrade emulator."""
 import re
+import importlib.util
+import os
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -48,8 +51,11 @@ def wait_label(*labels, click=False):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ('seed', 'verify'):
-        raise ValueError('Expected signed upgrade stage seed or verify')
+    if len(sys.argv) != 2 or sys.argv[1] not in ('seed', 'verify', 'verify-fenix'):
+        raise ValueError('Expected signed upgrade stage seed, verify or verify-fenix')
+    if sys.argv[1] == 'verify-fenix':
+        verify_fenix()
+        return
     if sys.argv[1] == 'seed':
         adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.SEND', '-t', 'text/plain',
             '--es', 'android.intent.extra.TEXT', FIXTURE, '-n', PACKAGE + '/.MainActivity')
@@ -65,6 +71,35 @@ def main():
     wait_label('AdBlock')
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     print(f'PASS: signed upgrade {sys.argv[1]} checked selected tab, bookmark and disabled AdBlock', flush=True)
+
+
+def verify_fenix():
+    if os.environ.get('SHIVA_FENIX_SIGNED_UPGRADE') != 'true' or os.environ.get('ANDROID_SERIAL') != 'emulator-5554':
+        raise ValueError('Only the disposable signed upgrade emulator is supported')
+    os.environ['SHIVA_FENIX_PROBE_PACKAGE'] = PACKAGE
+    root = Path(__file__).resolve().parents[1]
+    script = root / 'experiments/fenix-runtime/android-test.py'
+    spec = importlib.util.spec_from_file_location('fenix_runtime', script)
+    runtime = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runtime)
+    launch = adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d',
+                 'https://shiva-fenix-verification.invalid/', '-p', PACKAGE)
+    if not re.search(r'^Status: ok\s*$', launch, re.MULTILINE):
+        raise AssertionError('The signed Fenix APK did not launch')
+    menu = ('Open menu', 'Menu', 'More options', 'Open menu button')
+    runtime.wait_label(menu, press=True, onboarding=True, timeout=160)
+    runtime.scroll_to_label(('AdBlock SHIVA',), in_browser_menu=True, timeout=45)
+    runtime.wait_label(('Pornește AdBlock',), timeout=30)
+    runtime.wait_label(('Închide',), press=True, timeout=20)
+    runtime.wait_label(menu, press=True, timeout=30)
+    runtime.scroll_to_label(('Settings',), in_browser_menu=True, timeout=45)
+    wait_label('Importă datele SHIVA', click=True)
+    runtime.wait_label(('Importă și deschide tabul',), timeout=30)
+    if not any('1 taburi, 1 semne de carte' in node.get('text','') for node in runtime.screen().iter('node')):
+        raise AssertionError('The signed candidate did not retain the seeded tab and bookmark')
+    runtime.wait_label(('Importă și deschide tabul',), press=True, timeout=20)
+    runtime.wait_label(('Datele SHIVA au fost importate',), timeout=50)
+    print('PASS: signed Fenix upgrade retained the disabled AdBlock setting and imported the seeded tab and bookmark', flush=True)
 
 
 if __name__ == '__main__':

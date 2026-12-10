@@ -2,7 +2,7 @@ name: SHIVA isolated non-debug authentication preview
 on:
   push:
     branches: [main]
-    paths: ['experiments/fenix-preview/**', 'experiments/fenix-integration/**', 'experiments/fenix-media/**', 'experiments/fenix-local-media/**', 'experiments/fenix-download-retry/**', 'experiments/fenix-local-export/**', 'experiments/fenix-image-search/**', 'app/src/main/java/org/shiva/video/SmartLinkProvider.java', 'app/src/main/assets/smart_link_status.js', 'app/src/main/res/drawable/ic_external.xml', '.github/workflows/fenix-preview.yml']
+    paths: ['experiments/fenix-preview/**', 'experiments/fenix-integration/**', 'experiments/fenix-media/**', 'experiments/fenix-local-media/**', 'experiments/fenix-download-retry/**', 'experiments/fenix-local-export/**', 'experiments/fenix-image-search/**', 'app/src/main/java/org/shiva/video/SmartLinkProvider.java', 'app/src/main/java/org/shiva/video/SmartLinkResolver.java', 'app/src/main/java/org/shiva/video/AdBlockRules.java', 'app/src/main/java/org/shiva/video/NavigationGuard.java', 'app/src/main/assets/smart_link_status.js', 'app/src/main/res/drawable/ic_external.xml', 'tools/fetch-ad-filters.py', '.github/workflows/fenix-preview.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,7 +52,7 @@ jobs:
           node --test experiments/fenix-runtime/test-fixture.cjs experiments/fenix-runtime/test-demo-sso.cjs
           bash -n experiments/fenix-preview/build.sh
           bash experiments/fenix-integration/test-integration.sh
-          node --test experiments/fenix-media/test-sources.cjs experiments/fenix-media/test-background.cjs
+          node --test experiments/fenix-media/test-sources.cjs experiments/fenix-media/test-background.cjs experiments/fenix-media/test-filters.cjs
           python3 experiments/fenix-media/test-patch-media.py
           python3 experiments/fenix-local-media/test-local-media.py
           python3 experiments/fenix-image-search/test-patch-image-search.py

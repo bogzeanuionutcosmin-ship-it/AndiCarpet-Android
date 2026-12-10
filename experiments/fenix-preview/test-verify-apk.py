@@ -13,6 +13,17 @@ class APK(unittest.TestCase):
     def test_isolated_preview(self):
         module.verify_metadata(BADGING, XML, 'arm64-v8a', LIBS)
 
+    def test_signed_upgrade_identity_is_checked_independently_of_preview(self):
+        release = ("package: name='org.shiva.video' versionCode='1060' versionName='0.5.60'\n"
+                   "sdkVersion:'29'\napplication-label:'SHIVA Video Downloader'")
+        module.verify_metadata(release, XML, 'arm64-v8a', LIBS, 1060)
+        with self.assertRaises(ValueError):
+            module.verify_metadata(release, XML, 'arm64-v8a', LIBS)
+        with self.assertRaises(ValueError):
+            module.verify_metadata(release, XML, 'arm64-v8a', LIBS, 1061)
+        with self.assertRaises(ValueError):
+            module.verify_metadata(BADGING, XML, 'arm64-v8a', LIBS, 1060)
+
     def test_reject_missing_mp3_and_license(self):
         for missing in ('lib/arm64-v8a/libshiva_mp3.so','assets/SHINE_LICENSE.txt'):
             with self.assertRaises(ValueError):

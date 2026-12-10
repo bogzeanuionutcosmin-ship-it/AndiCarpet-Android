@@ -1,0 +1,10 @@
+{
+  "manifest_version": 2,
+  "name": "SHIVA AdBlock",
+  "version": "1.0.0",
+  "description": "On-device domain filtering",
+  "browser_specific_settings": {"gecko": {"id": "shiva-filters@shiva.invalid"}},
+  "permissions": ["nativeMessaging", "geckoViewAddons", "webRequest", "webRequestBlocking", "https://*/*", "http://*/*"],
+  "background": {"scripts": ["background.js"], "persistent": true},
+  "incognito": "spanning"
+}

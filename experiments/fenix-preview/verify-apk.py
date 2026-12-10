@@ -9,9 +9,16 @@ PACKAGE = 'org.shiva.video.browserpreview'
 FORBIDDEN = ('android.permission.REQUEST_INSTALL_PACKAGES', 'android.permission.REQUEST_DELETE_PACKAGES', 'android.permission.QUERY_ALL_PACKAGES')
 
 
-def verify_metadata(badging, xml, abi, zip_names):
-    if f"package: name='{PACKAGE}'" not in badging:
+def verify_metadata(badging, xml, abi, zip_names, upgrade_version=None):
+    package = PACKAGE if upgrade_version is None else 'org.shiva.video'
+    label = 'SHIVA Browser Preview' if upgrade_version is None else 'SHIVA Video Downloader'
+    if f"package: name='{package}' " not in badging:
         raise ValueError('Wrong application identity')
+    if upgrade_version is not None:
+        if f"package: name='{package}' versionCode='{upgrade_version}' " not in badging:
+            raise ValueError('Wrong SHIVA Android version')
+        if "sdkVersion:'29'" not in badging:
+            raise ValueError('Unexpected minimum Android version')
     if "application-debuggable" in badging:
         raise ValueError('Debuggable APK is not permitted')
     for line in xml.splitlines():
@@ -32,15 +39,16 @@ def verify_metadata(badging, xml, abi, zip_names):
         raise ValueError('Missing native Gecko engine for requested ABI')
     if f'lib/{abi}/libshiva_mp3.so' not in zip_names or 'assets/SHINE_LICENSE.txt' not in zip_names:
         raise ValueError('Missing native SHIVA MP3 encoder or license')
-    if "application-label:'SHIVA Browser Preview'" not in badging:
+    if f"application-label:'{label}'" not in badging:
         raise ValueError('Wrong launcher identity')
 
 
 def main():
-    apk, badging, xml, abi = sys.argv[1:]
+    apk, badging, xml, abi, *version = sys.argv[1:]
     with zipfile.ZipFile(apk) as archive:
-        verify_metadata(Path(badging).read_text(), Path(xml).read_text(), abi, archive.namelist())
-    print('PASS: isolated non-debug application, no shared UID, no backup/package-management permissions, native ABI:', abi)
+        verify_metadata(Path(badging).read_text(), Path(xml).read_text(), abi, archive.namelist(),
+                        int(version[0]) if version else None)
+    print('PASS: non-debug application, no shared UID, no backup/package-management permissions, native ABI:', abi)
 
 
 if __name__ == '__main__':

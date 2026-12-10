@@ -4,6 +4,7 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 abi="${1:?expected ABI}"
 mode="${2:-full}"
+upgrade_version="${SHIVA_FENIX_UPGRADE_VERSION:-}"
 case "$mode" in
   full|apk|lint) ;;
   *) echo 'Expected build mode: full, apk, or lint' >&2; exit 1 ;;
@@ -13,6 +14,13 @@ case "$abi" in
   arm64-v8a) target=aarch64 ;;
   *) echo 'Unsupported ABI'; exit 1 ;;
 esac
+identity_args=()
+media_args=()
+if [[ -n "$upgrade_version" ]]; then
+  [[ "$upgrade_version" =~ ^[1-9][0-9]{0,8}$ && "$abi" == x86_64 && "$mode" == apk ]]
+  identity_args=(--upgrade-version "$upgrade_version")
+  media_args=(--production)
+fi
 source_dir="$RUNNER_TEMP/shiva-fenix-preview"
 revision=33d569888c777e03a147c8318550602589eca55d
 tag=FIREFOX_161_0_1_RELEASE
@@ -21,9 +29,10 @@ free_kb="$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')"
 bash "$repo/experiments/fenix-preview/prepare-source.sh"
 test "$(git -C "$source_dir" rev-parse HEAD)" = "$revision"
 cd "$source_dir"
-python3 "$repo/experiments/fenix-preview/patch-preview.py" "$source_dir" "$repo/app/src/main/res/drawable/shiva_mark.xml"
+python3 "$repo/experiments/fenix-preview/patch-preview.py" "$source_dir" "$repo/app/src/main/res/drawable/shiva_mark.xml" "${identity_args[@]}"
 python3 "$repo/experiments/fenix-integration/patch-integration.py" "$source_dir"
-python3 "$repo/experiments/fenix-media/patch-media.py" "$source_dir"
+python3 "$repo/experiments/fenix-media/patch-media.py" "$source_dir" "${media_args[@]}"
+python3 "$repo/tools/fetch-ad-filters.py" "$source_dir/mobile/android/fenix/app/src/main/assets/shiva-filters"
 python3 "$repo/experiments/fenix-local-media/patch-local-media.py" "$source_dir"
 python3 "$repo/experiments/fenix-image-search/patch-image-search.py" "$source_dir"
 python3 "$repo/experiments/fenix-download-retry/patch-retry.py" "$source_dir"
@@ -64,7 +73,8 @@ run_mozilla() {
 # packages. Lint and release assembly both consume that generated source.
 run_mozilla build
 # Use the release variant. The non-debug optimization switch is preview-only.
-gradle_flags=(-PdisableDebugSigning -PdisableOptimization)
+gradle_flags=(-PdisableDebugSigning)
+if [[ -z "$upgrade_version" ]]; then gradle_flags+=(-PdisableOptimization); fi
 case "$mode" in
   lint)
     run_mozilla gradle fenix:lintVitalRelease --max-workers=2 "${gradle_flags[@]}"
@@ -80,6 +90,19 @@ outputs="$source_dir/objdir-frontend/gradle/build/mobile/android/fenix/app/outpu
 find "$outputs" -type f -name '*.apk' -print
 mapfile -t apks < <(find "$outputs" -type f -name "*$abi*.apk")
 [[ "${#apks[@]}" == 1 ]] || { echo 'Expected one matching release APK'; exit 1; }
+apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+test -x "$apksigner"
+tools_dir="$(dirname "$apksigner")"
+if [[ -n "$upgrade_version" ]]; then
+  work="$RUNNER_TEMP/shiva-fenix-upgrade"
+  mkdir -p "$work"
+  apk="$work/unsigned-aligned.apk"
+  "$tools_dir/zipalign" -P 16 -f 4 "${apks[0]}" "$apk"
+  "$tools_dir/aapt" dump badging "$apk" > "$work/badging.txt"
+  "$tools_dir/aapt" dump xmltree "$apk" AndroidManifest.xml > "$work/manifest.txt"
+  python3 "$repo/experiments/fenix-preview/verify-apk.py" "$apk" "$work/badging.txt" "$work/manifest.txt" "$abi" "$upgrade_version"
+  exit 0
+fi
 # A one-time preview signing identity. No production key or user secret is used.
 # The private key is destroyed; future previews are separate clean installations.
 work="$RUNNER_TEMP/shiva-preview-output"
@@ -90,9 +113,6 @@ umask 077
 export SHIVA_PREVIEW_PASSWORD="$(openssl rand -hex 32)"
 echo "::add-mask::$SHIVA_PREVIEW_PASSWORD"
 keytool -genkeypair -alias shiva-preview -keystore "$secret_dir/preview.p12" -storetype PKCS12 -storepass:env SHIVA_PREVIEW_PASSWORD -keypass:env SHIVA_PREVIEW_PASSWORD -dname 'CN=SHIVA Browser Preview' -keyalg RSA -keysize 3072 -validity 365 -noprompt
-apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
-test -x "$apksigner"
-tools_dir="$(dirname "$apksigner")"
 "$tools_dir/zipalign" -P 16 -f 4 "${apks[0]}" "$secret_dir/aligned.apk"
 apk="$work/SHIVA-Browser-Preview-$abi.apk"
 "$apksigner" sign --ks "$secret_dir/preview.p12" --ks-key-alias shiva-preview --ks-pass env:SHIVA_PREVIEW_PASSWORD --key-pass env:SHIVA_PREVIEW_PASSWORD --out "$apk" "$secret_dir/aligned.apk"
