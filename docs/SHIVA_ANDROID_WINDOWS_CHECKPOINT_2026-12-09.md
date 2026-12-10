@@ -14,8 +14,12 @@ Read this checkpoint and the existing [SHIVA.md](../SHIVA.md) before further wor
 
 ## Confirmed Android evidence
 
+The newest validated Fenix preview source is `61c0e7d5021f2a7cb540bed5b70e53b990fe46ba` (2026-12-10). The earlier runs below preserve the history of the individual regression fixes.
+
 | Gate | Result |
 | --- | --- |
+| Current Fenix x86_64 preview | [48252677097](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/48252677097) passed local checks, signed non-debug assembly, Release Lint and all emulator assertions. [Artifact 16259164335](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/48252677097/artifacts/16259164335), archive SHA-256 `550f497c4bd70b4804483c6cfe09f51741310697db1b4a4e48b1d003a015c292`. |
+| Current Fenix ARM64 preview | [48257422586](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/48257422586) passed signed non-debug assembly, APK checksum/signature and AArch64 Gecko and MP3 library verification. [Artifact 16261583489](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/48257422586/artifacts/16261583489), archive SHA-256 `b9562fd03838e4be16e54acea5f84d681c3c1312cf12de198a16845982dcac9e`. |
 | Legacy WebView full runtime suite | [47967267143](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/47967267143) passed; authenticated MP4/HLS, restart/range and pause recovery among its checks. |
 | Legacy signed upgrade | Runs 47793839757, 47796439749 and 47799345966 passed upgrade from shiva-stable-1043 without publication; see SHIVA.md for exact candidate details. |
 | Native Fenix x86_64 signed preview and release lint | [48038036072](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/48038036072): both build and lint succeeded at c41c73e007d4f80bb1fd5854899c1c6eb3efeda2. Original emulator failure was superseded by the exact-APK retest below. |
@@ -27,6 +31,8 @@ Native emulator validated synthetic first-party session creation/persistence, sy
 Last CI-only fix 974e83d: GitHub CLI ANSI log retrieval for ARM64 evidence; strict exact selection, ancestry, lint, artifact and runtime checks retained. No app-source change.
 
 ## Android next work (not yet complete)
+
+The last public SHIVA release is still `shiva-stable-1043`. Its APK contains arm64-v8a, armeabi-v7a, x86_64 and x86 libraries. The pinned Fenix packaging includes the first three architectures. Compatibility with existing 32-bit x86 installations and a production-signed upgrade remain open. The current mission is Android only.
 
 1. Audit actual feature parity between the current production WebView app and integrated Fenix 161.0.1 preview. Use existing source and tests, do not redo verified stages unless changes affect them.
 2. Close gaps in supported clear HLS/DASH downloads, authorized public video engine, preview/source association, AdBlock and navigation preferences, translation, gallery protection, media tools, Smart Link user-driven status/redirect support, download management and other previously documented features. Determine actual gaps from code rather than assume all are absent. Keep existing data private and originals unchanged.

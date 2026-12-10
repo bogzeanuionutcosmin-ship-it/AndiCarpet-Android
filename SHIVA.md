@@ -1,5 +1,15 @@
 # SHIVA Video Downloader
 
+## Android verification — 2026-12-10
+
+The Fenix preview at `61c0e7d5021f2a7cb540bed5b70e53b990fe46ba` passed the local Java, JavaScript and Python checks in CI, signed non-debug x86_64 assembly, independent Release Lint and the full Android emulator suite. [Run 48252677097](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/48252677097) · [x86_64 artifact 16259164335](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/48252677097/artifacts/16259164335)
+
+The same source passed non-debug ARM64 preview assembly, APK signature and checksum verification, and ELF64/AArch64 checks for Gecko and the SHIVA MP3 encoder. [Run 48257422586](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/48257422586) · [ARM64 evidence artifact 16261583489](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/actions/runs/48257422586/artifacts/16261583489)
+
+Production signing, the in-place Fenix migration, ordinary Google sign-in and physical ARM64 testing are still open. The stable feed still serves `shiva-stable-1043`. Its published APK contains arm64-v8a, armeabi-v7a, x86_64 and x86 libraries. The pinned Fenix build supports arm64-v8a, armeabi-v7a and x86_64, so compatibility with 32-bit x86 installations remains a release gate. [Stable release](https://github.com/bogzeanuionutcosmin-ship-it/AndiCarpet-Android/releases/tag/shiva-stable-1043) · [Pinned Fenix packaging](https://github.com/mozilla-firefox/firefox/blob/33d569888c777e03a147c8318550602589eca55d/mobile/android/fenix/app/build.gradle#L237)
+
+## Existing WebView release
+
 HTTPS browser with a separate Downloads tab, persistent AdBlock switch, direct download button and selector of detected video sources with measured resolution where available. Highest known resolution is selected initially. Downloads go to Android Downloads.
 
 ## Compact UI (0.4.28+)
