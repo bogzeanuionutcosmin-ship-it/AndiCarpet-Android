@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import mozilla.components.browser.state.action.TranslationsAction
+import mozilla.components.browser.state.selector.selectedTab
 import mozilla.components.concept.engine.translate.LanguageSetting
 import org.mozilla.fenix.HomeActivity
 import org.mozilla.fenix.ext.components
@@ -30,11 +31,10 @@ object ShivaAutomaticTranslation {
                     if (tab == null || tab.content.loading || !state.translationEngine.isTranslationsEnabled ||
                         state.translationEngine.isEngineSupported != true
                     ) return@map null
-                    val engine = tab.translationsState.translationEngineState
-                    val detected = engine?.detectedLanguages
-                    val language = detected?.documentLangTag
+                    val detected = tab.translationsState.translationEngineState?.detectedLanguages ?: return@map null
+                    val language = detected.documentLangTag ?: return@map null
                     val origin = MediaSelection.origin(tab.content.url)
-                    if (language == null || detected.supportedDocumentLang != true ||
+                    if (detected.supportedDocumentLang != true ||
                         language.substringBefore('-').equals("en", ignoreCase = true) ||
                         tab.translationsState.isTranslated || tab.translationsState.isTranslateProcessing ||
                         tab.translationsState.pageSettings?.neverTranslateSite == true ||

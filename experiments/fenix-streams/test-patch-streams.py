@@ -24,11 +24,26 @@ class Streams(unittest.TestCase):
             (menu/'compose/MainMenu.kt').write_text(port['MENU_PARAMETER'] + port['MENU_ANCHOR'])
             (fenix/'FenixApplication.kt').write_text(port['PORT_APP'])
             (fenix/'browser').mkdir()
-            (fenix/'browser/BrowserFragment.kt').write_text(port['IMAGE_CANDIDATE']+port['IMAGE_METHOD'])
+            (fenix/'browser/BrowserFragment.kt').write_text(
+                port['IMAGE_CANDIDATE']+port['IMAGE_METHOD']+port['THUMBNAIL_FEATURE'])
+            (fenix/'browser/BaseBrowserFragment.kt').write_text(port['CONTEXT_CALL'])
+            (fenix/'HomeActivity.kt').write_text(port['TOUCH'])
+            context_menu = root / port['CONTEXT_MENU']
+            context_menu.parent.mkdir(parents=True)
+            context_menu.write_text(port['CONTEXT_PARAM']+port['CONTEXT_SHOW'])
+            thumbnails = root / port['THUMBNAILS']
+            thumbnails.parent.mkdir(parents=True)
+            thumbnails.write_text(port['THUMBNAIL_PARAMETER']+port['CAPTURE']+port['SAVED_THUMBNAIL'])
             mp3_source = port['REPO'] / 'app/src/main/java/org/shiva/video/Mp3Export.java'
             (target/'Mp3Export.java').write_text(mp3_source.read_text().replace('StreamDownloads.Job', 'ShivaExportQueue.Job'))
             port['patch'](root, include_engine=False)
             self.assertIn('android:exported="false"', (main/'AndroidManifest.xml').read_text())
+            self.assertIn('useCases.consumeHitResult(state.id)', context_menu.read_text())
+            hold = (target/'ShivaImageHold.kt').read_text()
+            self.assertIn('HOLD_MS = 2_000L', hold)
+            self.assertIn('MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN', hold)
+            self.assertIn('current.id != selected.id || current.content.url != url', thumbnails.read_text())
+            self.assertIn('bitmap.recycle()', thumbnails.read_text())
             for name in ('DirectTransfer', 'StreamNetwork', 'MediaPreview'):
                 data = (target/f'{name}.java').read_text()
                 self.assertIn('ShivaGecko', data)

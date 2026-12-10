@@ -100,6 +100,61 @@ IMAGE_METHOD_NEW = '''    private fun createShivaImageDownloadCandidate() =
         )
 
 ''' + IMAGE_METHOD
+TOUCH = '    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {\n'
+TOUCH_NEW = TOUCH + '        org.shiva.video.ShivaImageHold.motion(this, ev)\n'
+CONTEXT_MENU = Path('mobile/android/android-components/components/feature/contextmenu/src/main/java/mozilla/components/feature/contextmenu/ContextMenuFeature.kt')
+CONTEXT_PARAM = '    private val shouldHide: () -> Boolean = { false },\n'
+CONTEXT_PARAM_NEW = CONTEXT_PARAM + '    private val handleLongPress: suspend (SessionState, HitResult) -> Boolean = { _, _ -> false },\n'
+CONTEXT_SHOW = '                            showContextMenu(state, hitResult)\n'
+CONTEXT_SHOW_NEW = '''                            if (handleLongPress(state, hitResult)) {
+                                val current = store.state.findTabOrCustomTabOrSelectedTab(tabId)
+                                if (current != null && current.id == state.id && current.content.hitResult == hitResult) {
+                                    useCases.consumeHitResult(state.id)
+                                }
+                            } else if (store.state.findTabOrCustomTabOrSelectedTab(tabId)?.id == state.id) {
+                                showContextMenu(state, hitResult)
+                            }
+'''
+CONTEXT_CALL = '                    candidates = getContextMenuCandidates(context, binding.dynamicSnackbarContainer),\n'
+CONTEXT_CALL_NEW = CONTEXT_CALL + '''                    handleLongPress = { tab, hit ->
+                        if (this is BrowserFragment && isAdded) {
+                            val activity = requireActivity()
+                            org.shiva.video.ShivaImageHold.handle(activity, binding.engineView.asView(), tab, hit) {
+                                val current = store.state.selectedTab
+                                isAdded && current != null && current.id == tab.id && current.content.url == tab.content.url &&
+                                    !current.content.private
+                            }
+                        } else {
+                            false
+                        }
+                    },
+'''
+THUMBNAILS = Path('mobile/android/android-components/components/browser/thumbnails/src/main/java/mozilla/components/browser/thumbnails/BrowserThumbnails.kt')
+THUMBNAIL_PARAMETER = '    private val dispatcher: CoroutineDispatcher = Dispatchers.Main,\n'
+THUMBNAIL_PARAMETER_NEW = THUMBNAIL_PARAMETER + '    private val canCapture: (String) -> Boolean = { true },\n'
+CAPTURE = '        val startedAt = SystemClock.elapsedRealtime()\n'
+CAPTURE_NEW = '''        val selected = store.state.selectedTab ?: return
+        val url = selected.content.url
+        val permitted = canCapture
+        if (selected.content.private || !permitted(url)) return
+''' + CAPTURE
+SAVED_THUMBNAIL = '            val tabId = store.state.selectedTabId ?: return@captureThumbnail\n'
+SAVED_THUMBNAIL_NEW = '''            val current = store.state.selectedTab
+            if (current == null || current.id != selected.id || current.content.url != url ||
+                current.content.private || !permitted(url)
+            ) {
+                bitmap.recycle()
+                return@captureThumbnail
+            }
+            val tabId = selected.id
+'''
+THUMBNAIL_FEATURE = '''        thumbnailsFeature.set(
+            feature = BrowserThumbnails(context, binding.engineView, components.core.store),'''
+THUMBNAIL_FEATURE_NEW = '''        val thumbnailOwner = java.lang.ref.WeakReference(requireActivity())
+        thumbnailsFeature.set(
+            feature = BrowserThumbnails(context, binding.engineView, components.core.store, canCapture = { url ->
+                thumbnailOwner.get()?.let { org.shiva.video.ShivaAppProtection.canPreview(it, url) } == true
+            }),'''
 
 
 def replace(source, old, new):
@@ -177,6 +232,10 @@ def patch(root, include_engine=True):
     dialog = upstream / 'components/menu/MenuDialogFragment.kt'
     application = upstream / 'FenixApplication.kt'
     browser = upstream / 'browser/BrowserFragment.kt'
+    base_browser = upstream / 'browser/BaseBrowserFragment.kt'
+    home = upstream / 'HomeActivity.kt'
+    context_menu = root / CONTEXT_MENU
+    thumbnails = root / THUMBNAILS
     mp3 = target / 'Mp3Export.java'
     cancel_signature = '    static void convert(File input,File output,ShivaExportQueue.Job job)throws Exception{'
     mp3_content = replace(mp3.read_text(), '                job.checkCancelled();', '                cancellation.check();')
@@ -196,13 +255,20 @@ def patch(root, include_engine=True):
             '    onShivaStreams: (() -> Unit)? = null,\n    onShivaDownloads: (() -> Unit)? = null,\n'),
             MENU_ANCHOR, MENU_GROUP + MENU_ANCHOR),
         dialog: replace(dialog.read_text(), DIALOG, DIALOG_NEW),
-        browser: replace(replace(browser.read_text(), IMAGE_CANDIDATE, IMAGE_CANDIDATE.rstrip() +
+        browser: replace(replace(replace(browser.read_text(), IMAGE_CANDIDATE, IMAGE_CANDIDATE.rstrip() +
                                  ' + createShivaImageDownloadCandidate()\n'), IMAGE_METHOD, IMAGE_METHOD_NEW),
+                         THUMBNAIL_FEATURE, THUMBNAIL_FEATURE_NEW),
+        base_browser: replace(base_browser.read_text(), CONTEXT_CALL, CONTEXT_CALL_NEW),
+        home: replace(home.read_text(), TOUCH, TOUCH_NEW),
+        context_menu: replace(replace(context_menu.read_text(), CONTEXT_PARAM, CONTEXT_PARAM_NEW), CONTEXT_SHOW, CONTEXT_SHOW_NEW),
+        thumbnails: replace(replace(replace(thumbnails.read_text(), THUMBNAIL_PARAMETER, THUMBNAIL_PARAMETER_NEW),
+                                    CAPTURE, CAPTURE_NEW), SAVED_THUMBNAIL, SAVED_THUMBNAIL_NEW),
         mp3: mp3_content,
     }
     copies = {target / f'{name}.java': gecko_source(name, (legacy/'java'/SHIVA/f'{name}.java').read_text()).encode()
               for name in PORTS}
-    for name in ('ShivaGeckoConnection.java', 'ShivaGeckoMediaSource.java', 'ShivaDownloadsActivity.java', 'ShivaStreamTools.kt'):
+    for name in ('ShivaGeckoConnection.java', 'ShivaGeckoMediaSource.java', 'ShivaDownloadsActivity.java',
+                 'ShivaStreamTools.kt', 'ShivaImageHold.kt'):
         copies[target / name] = (LOCAL / name).read_bytes()
     for icon in ('report', 'external', 'reload'):
         copies[main / f'res/drawable/shiva_transfer_{icon}.xml'] = (legacy / f'res/drawable/ic_{icon}.xml').read_bytes()

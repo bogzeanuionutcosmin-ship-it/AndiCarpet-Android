@@ -1,6 +1,7 @@
 package org.shiva.video
 
 import android.app.Activity
+import android.content.Context
 import android.util.Base64
 import android.widget.Toast
 import androidx.lifecycle.Lifecycle
@@ -103,7 +104,7 @@ object ShivaBrowserImage {
                     return@repeat
                 }
                 val type = response.headers["Content-Type"]?.substringBefore(';')?.trim()?.lowercase()
-                if (response.status != 200 || type?.startsWith("image/") != true ||
+                if (response.status != 200 || type == null || !type.startsWith("image/") ||
                     type.removePrefix("image/") !in imageTypes ||
                     (response.headers["Content-Length"]?.toLongOrNull() ?: 0) > MAX_BYTES
                 ) throw IOException("Image response rejected")

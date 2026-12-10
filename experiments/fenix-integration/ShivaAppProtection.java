@@ -49,6 +49,9 @@ public final class ShivaAppProtection implements Application.ActivityLifecycleCa
     }
     public static boolean enabled(Context context){return AppLock.enabled(context,"app");}
     public static boolean galleryEnabled(Context context){return AppLock.enabled(context,"gallery");}
+    public static boolean canPreview(Activity activity, String url) {
+        return authorized(activity) && BrowserSession.safeUrl(url) && !BrowserAuthentication.sensitive(url);
+    }
     public static void setProtection(Activity activity, boolean gallery, boolean enable, Runnable finished) {
         if (!authorized(activity)) {
             finished.run();
