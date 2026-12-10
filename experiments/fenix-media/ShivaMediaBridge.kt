@@ -8,6 +8,7 @@ import mozilla.components.concept.engine.Engine
 import mozilla.components.concept.engine.webextension.MessageHandler
 import mozilla.components.concept.engine.webextension.Port
 import mozilla.components.concept.engine.webextension.WebExtension
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -85,7 +86,24 @@ object ShivaMediaBridge {
         send("short-link-status", page) { receive(it?.optJSONObject("status")) }
     }
 
-    private fun send(action: String, page: String, receive: (JSONObject?) -> Unit) {
+    fun requestManifests(page: String, receive: (JSONArray?) -> Unit) {
+        if ((!BrowserSession.safeUrl(page) && !ShivaGeckoConnection.isPreviewFixture(page)) ||
+            BrowserAuthentication.sensitive(page)) {
+            receive(null)
+            return
+        }
+        send("manifests", page) { receive(it?.optJSONArray("sources")) }
+    }
+
+    fun requestOriginalImage(page: String, image: String, receive: (JSONObject?) -> Unit) {
+        if (!BrowserSession.safeUrl(page) || BrowserAuthentication.sensitive(page) || !BrowserSession.safeUrl(image)) {
+            receive(null)
+            return
+        }
+        send("original-image", page, image) { receive(it?.optJSONObject("image")) }
+    }
+
+    private fun send(action: String, page: String, image: String? = null, receive: (JSONObject?) -> Unit) {
         val connection = mediaExtension?.getConnectedPort(CHANNEL)
         if (connection == null || pending != null) {
             receive(null)
@@ -94,7 +112,8 @@ object ShivaMediaBridge {
         val request = Request(UUID.randomUUID().toString(), connection, receive)
         pending = request
         try {
-            connection.postMessage(JSONObject().put("action", action).put("id", request.id).put("page", page))
+            connection.postMessage(JSONObject().put("action", action).put("id", request.id).put("page", page)
+                .putOpt("image", image))
         } catch (_: RuntimeException) {
             pending = null
             receive(null)

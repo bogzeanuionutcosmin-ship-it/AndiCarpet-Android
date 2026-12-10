@@ -37,6 +37,8 @@ python3 "$repo/experiments/fenix-local-media/patch-local-media.py" "$source_dir"
 python3 "$repo/experiments/fenix-image-search/patch-image-search.py" "$source_dir"
 python3 "$repo/experiments/fenix-download-retry/patch-retry.py" "$source_dir"
 python3 "$repo/experiments/fenix-local-export/patch-export.py" "$source_dir"
+bash "$repo/tools/fetch-youtube-engine.sh"
+python3 "$repo/experiments/fenix-streams/patch-streams.py" "$source_dir"
 git diff --check
 ./mach --no-interactive bootstrap --application-choice=mobile_android_artifact_mode --no-agentic-tools
 # Mozilla's artifact-mode target switches the native engine ABI.

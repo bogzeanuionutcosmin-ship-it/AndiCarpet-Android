@@ -2,7 +2,7 @@ name: SHIVA isolated non-debug authentication preview
 on:
   push:
     branches: [main]
-    paths: ['experiments/fenix-preview/**', 'experiments/fenix-integration/**', 'experiments/fenix-media/**', 'experiments/fenix-local-media/**', 'experiments/fenix-download-retry/**', 'experiments/fenix-local-export/**', 'experiments/fenix-image-search/**', 'app/src/main/java/org/shiva/video/SmartLinkProvider.java', 'app/src/main/java/org/shiva/video/SmartLinkResolver.java', 'app/src/main/java/org/shiva/video/AdBlockRules.java', 'app/src/main/java/org/shiva/video/NavigationGuard.java', 'app/src/main/assets/smart_link_status.js', 'app/src/main/res/drawable/ic_external.xml', 'tools/fetch-ad-filters.py', '.github/workflows/fenix-preview.yml']
+    paths: ['experiments/fenix-preview/**', 'experiments/fenix-integration/**', 'experiments/fenix-media/**', 'experiments/fenix-local-media/**', 'experiments/fenix-download-retry/**', 'experiments/fenix-local-export/**', 'experiments/fenix-image-search/**', 'experiments/fenix-streams/**', 'app/src/main/java/org/shiva/video/SmartLinkProvider.java', 'app/src/main/java/org/shiva/video/SmartLinkResolver.java', 'app/src/main/java/org/shiva/video/AdBlockRules.java', 'app/src/main/java/org/shiva/video/NavigationGuard.java', 'app/src/main/java/org/shiva/video/MediaSelection.java', 'app/src/main/java/org/shiva/video/Stream*.java', 'app/src/main/assets/smart_link_status.js', 'app/src/main/res/drawable/ic_external.xml', 'tools/fetch-ad-filters.py', 'tools/fetch-youtube-engine.sh', '.github/workflows/fenix-preview.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,6 +58,7 @@ jobs:
           python3 experiments/fenix-image-search/test-patch-image-search.py
           python3 experiments/fenix-download-retry/test-patch-retry.py
           python3 experiments/fenix-local-export/test-patch-export.py
+          python3 experiments/fenix-streams/test-patch-streams.py
           bash -n experiments/fenix-local-export/build-mp3.sh
           bash -n experiments/fenix-integration/build-fixture.sh
       - name: Reserve space on disposable hosted runner

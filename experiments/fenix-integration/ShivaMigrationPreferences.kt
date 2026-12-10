@@ -41,6 +41,8 @@ object ShivaMigrationPreferences {
             order = 0
         }
         fragment.preferenceScreen.addPreference(category)
+        category.addPreference(protectionPreference(fragment, false))
+        category.addPreference(protectionPreference(fragment, true))
         category.addPreference(SwitchPreferenceCompat(context).apply {
             key = "shiva_auto_translate_english"
             title = "Traducere automată în engleză"
@@ -82,6 +84,30 @@ object ShivaMigrationPreferences {
                 override fun onDestroy(owner: LifecycleOwner) = bridge.pause()
             })
             update.setOnPreferenceClickListener { bridge.click(); true }
+        }
+    }
+
+    private fun protectionPreference(fragment: PreferenceFragmentCompat, gallery: Boolean): SwitchPreferenceCompat {
+        val context = fragment.requireContext()
+        val read = {
+            if (gallery) ShivaAppProtection.galleryEnabled(context) else ShivaAppProtection.enabled(context)
+        }
+        return SwitchPreferenceCompat(context).apply {
+            key = if (gallery) "shiva_gallery_protection" else "shiva_app_protection"
+            title = if (gallery) "Blocare galerie" else "Blocare aplicație"
+            isPersistent = false
+            isChecked = read()
+            setOnPreferenceChangeListener { _, requested ->
+                val activity = fragment.activity
+                if (activity != null && requested is Boolean && authorized(fragment)) {
+                    isEnabled = false
+                    ShivaAppProtection.setProtection(activity, gallery, requested) {
+                        isChecked = read()
+                        isEnabled = true
+                    }
+                }
+                false
+            }
         }
     }
 

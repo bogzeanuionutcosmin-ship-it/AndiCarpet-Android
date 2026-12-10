@@ -52,6 +52,96 @@ function collectShivaSources(doc, page) {
   return groups;
 }
 
+function collectShivaManifests(doc, page) {
+  let base;
+  try { base = new URL(page); } catch { return []; }
+  const fixture = base.href === 'http://127.0.0.1:18080/streams-hls';
+  if ((!fixture && base.protocol !== 'https:') || base.username || base.password ||
+      doc.querySelector('input[type="password"],input[autocomplete="one-time-code"]')) return [];
+  const found = new Map();
+  for (const [index, video] of Array.from(doc.querySelectorAll('video')).slice(0, 16).entries()) {
+    if (video.mediaKeys || video.hasAttribute('data-drm') || shivaAdMarked(video)) continue;
+    for (const node of [video, ...Array.from(video.querySelectorAll('source')).slice(0, 16)]) {
+      if (shivaAdMarked(node)) continue;
+      const mime = (node.getAttribute('type') || '').toLowerCase();
+      const values = ['src','data-src','data-lazy-src'].map(name => node.getAttribute(name));
+      if (node === video) values.push(video.currentSrc);
+      for (const value of values) {
+        if (!value || value.length > 16384) continue;
+        try {
+          const target = new URL(value, doc.baseURI || base);
+          if ((target.protocol !== 'https:' && !(fixture &&
+              target.href === 'http://127.0.0.1:18080/media/shiva-hls/fixture.m3u8')) ||
+              target.username || target.password || target.hash) continue;
+          const path = target.pathname.toLowerCase();
+          const kind = path.endsWith('.m3u8') || mime.includes('mpegurl') ? 'HLS' :
+            path.endsWith('.mpd') || mime.includes('dash+xml') ? 'DASH' : '';
+          if (kind && !found.has(target.href)) found.set(target.href, {url: target.href, kind, player: index + 1});
+          if (found.size >= 8) return [...found.values()];
+        } catch { /* malformed declaration */ }
+      }
+    }
+  }
+  return [...found.values()];
+}
+
+function shivaMediaManifests(expectedPage) {
+  if (window !== window.top || location.href !== expectedPage) return [];
+  return collectShivaManifests(document, expectedPage);
+}
+
+function findShivaOriginalImage(doc, selected) {
+  const identity = raw => {
+    try {
+      if (!raw || typeof raw !== 'string' || raw.length > 16384) return null;
+      const url = new URL(raw, doc.baseURI);
+      return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+    } catch { return null; }
+  };
+  const match = identity(selected);
+  if (!match) return null;
+  const matches = [];
+  let scanned = 0;
+  for (const img of doc.images) {
+    if (++scanned > 2000) return null;
+    if (identity(img.currentSrc || img.getAttribute('src')) === match) matches.push(img);
+    if (matches.length > 1) return null;
+  }
+  const img = matches[0];
+  if (!img || shivaAdMarked(img)) return null;
+  let best = {url: match, rank: 0, explicit: false};
+  function offer(raw, rank, explicit = false) {
+    const url = identity(raw);
+    if (url && rank > best.rank) best = {url, rank, explicit};
+  }
+  function variants(text) {
+    if (!text || text.length > 48000 || text.includes('data:')) return;
+    for (const item of text.split(',').slice(0, 40)) {
+      const declared = /^(\S+)\s+(\d+(?:\.\d+)?)(w|x)$/.exec(item.trim());
+      if (!declared) continue;
+      const width = Number(declared[2]) * (declared[3] === 'x' ? Math.max(img.clientWidth, 1) : 1);
+      if (width > 0) offer(declared[1], Math.min(width, 10_000_000));
+    }
+  }
+  variants(img.getAttribute('srcset'));
+  variants(img.getAttribute('data-srcset'));
+  for (const source of img.closest('picture')?.querySelectorAll('source') || []) {
+    if (!source.media || doc.defaultView.matchMedia(source.media).matches) variants(source.getAttribute('srcset'));
+  }
+  for (const attr of ['data-original','data-full','data-fullsrc','data-full-src','data-zoom-image','data-hires','data-large','data-original-src']) {
+    offer(img.getAttribute(attr), 100_000_000, true);
+  }
+  const link = img.closest('a[href]')?.href;
+  if (link && /\.(?:jpe?g|png|webp|gif|avif|bmp|tiff?)(?:[?#]|$)/i.test(link)) offer(link, 100_000_001, true);
+  return {url: best.url, explicit: best.explicit, variant: best.rank > 0 && !best.explicit};
+}
+
+function shivaMediaOriginalImage(expectedPage, image) {
+  if (window !== window.top || location.href !== expectedPage ||
+      document.querySelector('input[type="password"],input[autocomplete="one-time-code"]')) return null;
+  return findShivaOriginalImage(document, image);
+}
+
 function shivaMediaPanel(expectedPage) {
   if (window !== window.top || location.href !== expectedPage || !document.body) return 0;
   globalThis.__shivaMediaClose?.();
@@ -163,4 +253,6 @@ function shivaMediaPanel(expectedPage) {
   return Math.min(256,count);
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { collectShivaSources };
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { collectShivaSources, collectShivaManifests, findShivaOriginalImage };
+}

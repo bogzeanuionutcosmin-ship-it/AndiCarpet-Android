@@ -48,9 +48,26 @@ public final class ShivaAppProtection implements Application.ActivityLifecycleCa
         Button unlock;
     }
     public static boolean enabled(Context context){return AppLock.enabled(context,"app");}
+    public static boolean galleryEnabled(Context context){return AppLock.enabled(context,"gallery");}
+    public static void setProtection(Activity activity, boolean gallery, boolean enable, Runnable finished) {
+        if (!authorized(activity)) {
+            finished.run();
+            return;
+        }
+        String scope = gallery ? "gallery" : "app";
+        boolean previous = AppLock.enabled(activity, scope);
+        String target = gallery ? "galeria" : "aplicația SHIVA";
+        AppLock.authenticate(activity, (enable ? "Protejează " : "Deblochează ") + target, () -> {
+            if (!activity.isFinishing() && !activity.isDestroyed() && AppLock.enabled(activity, scope) == previous) {
+                AppLock.set(activity, scope, enable);
+                if (!gallery) activity.recreate();
+            }
+            finished.run();
+        }, finished);
+    }
     public static boolean protects(Activity activity) {
         return enabled(activity) ||
-                activity instanceof LocalMediaScreen && AppLock.enabled(activity,"gallery");
+                activity instanceof LocalMediaScreen && galleryEnabled(activity);
     }
     /** Call on the main thread. A protected Activity must have its own current grant. */
     public static boolean authorized(Activity activity) {

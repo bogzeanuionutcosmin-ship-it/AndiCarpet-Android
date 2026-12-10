@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {collectShivaSources} = require('./extension/panel.js');
+const {collectShivaSources, collectShivaManifests, findShivaOriginalImage} = require('./extension/panel.js');
 const page = 'https://example.test/video';
 function source(src, height, label='') { return {dataset:{height}, getAttribute:k=>k==='src'?src:k==='label'?label:null}; }
 function video(sources, extra={}) {return {dataset:{},getAttribute:()=>null,hasAttribute:()=>false,querySelectorAll:()=>sources,mediaKeys:null,videoHeight:0,currentSrc:'',...extra};}
@@ -36,4 +36,32 @@ test('excludes marked ads and their sources, keeps lazy and current declarations
   assert.deepEqual(collectShivaSources(d,page).map(group => group.map(item => [item.url,item.height])), [[
     ['https://example.test/current.mp4?quality=hd',1080], ['https://example.test/lazy.mp4',720]
   ]]);
+});
+test('declares only explicit HTTPS playlists and keeps their player association', () => {
+  const typed = {getAttribute: name => ({'data-src':'/stream', type:'application/dash+xml'})[name] ?? null};
+  const result = collectShivaManifests(doc([
+    video([source('/one.m3u8?version=1',null),source('http://other.test/x.mpd',null)]),
+    video([typed,source('/clear.mp4',null)]),
+    video([source('/drm.mpd',null)],{mediaKeys:{}}),
+  ]),page);
+  assert.deepEqual(result,[
+    {url:'https://example.test/one.m3u8?version=1',kind:'HLS',player:1},
+    {url:'https://example.test/stream',kind:'DASH',player:2},
+  ]);
+});
+test('prefers a declared original over srcset and avoids ambiguous image matches', () => {
+  const image = attrs => ({
+    currentSrc: 'https://example.test/visible.jpg',
+    clientWidth: 100,
+    closest: () => null,
+    getAttribute: name => attrs[name] ?? null,
+  });
+  const images = [image({srcset:'/low.jpg 100w, /large.jpg 200w', 'data-original':'/full.jpg'})];
+  assert.deepEqual(findShivaOriginalImage({baseURI:page,images},'/visible.jpg'),
+    {url:'https://example.test/full.jpg',explicit:true,variant:false});
+  images[0] = image({srcset:'/low.jpg 100w, /large.jpg 200w', 'data-original':'http://other.test/x.jpg'});
+  assert.deepEqual(findShivaOriginalImage({baseURI:page,images},'/visible.jpg'),
+    {url:'https://example.test/large.jpg',explicit:false,variant:true});
+  images.push(image({'data-original':'/other.jpg'}));
+  assert.equal(findShivaOriginalImage({baseURI:page,images},'/visible.jpg'),null);
 });

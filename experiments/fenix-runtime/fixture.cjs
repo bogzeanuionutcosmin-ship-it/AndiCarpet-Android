@@ -4,20 +4,27 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createDemoSso } = require('./demo-sso.cjs');
 
-const pages = new Set(['/watch', '/second', '/selector', '/retry-page', '/export-page', '/short-link-demo', '/image-search']);
+const pages = new Set(['/watch', '/second', '/selector', '/retry-page', '/export-page', '/short-link-demo', '/image-search', '/streams-hls']);
 const searchPng = 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGNQSbxCU8QwasGoBaMWjFowasGoBaMWjFowNCwAABDHCz2GcSWlAAAAAElFTkSuQmCC';
 const media = '/media/video-2160.mp4';
 const selectorMedia = new Map([['/media/selector-2160.mp4', 'video-2160.mp4'], ['/media/selector-480.mp4', 'video-480.mp4']]);
 const session = 'shiva_fenix_fixture=demo';
 const retryMedia = '/media/retry-2160.mp4';
 const exportMedia = '/media/export-source.mp4';
+const hlsFiles = new Map([
+  ['/media/shiva-hls/fixture.m3u8', ['fixture.m3u8', 'application/vnd.apple.mpegurl']],
+  ['/media/shiva-hls/init.mp4', ['init.mp4', 'video/mp4']],
+  ['/media/shiva-hls/segment0.m4s', ['segment0.m4s', 'video/iso.segment']],
+  ['/media/shiva-hls/segment1.m4s', ['segment1.m4s', 'video/iso.segment']],
+]);
 function createFixture(mediaDir, record = () => {}, ssoConfig = null) {
   const sso = ssoConfig ? createDemoSso(ssoConfig.site, ssoConfig.provider) : null;
   let retryReady = false;
   return http.createServer((req, res) => {
     const authorized = (req.headers.cookie || '').split(/;\s*/).includes(session);
     const url = new URL(req.url, 'http://fixture.invalid');
-    const route = sso?.route(url.pathname) || (pages.has(req.url) || [media, retryMedia, exportMedia, '/retry-ready', '/login', ...selectorMedia.keys()].includes(req.url) ? req.url : 'other');
+    const route = sso?.route(url.pathname) || (pages.has(req.url) || hlsFiles.has(req.url) ||
+      [media, retryMedia, exportMedia, '/retry-ready', '/login', ...selectorMedia.keys()].includes(req.url) ? req.url : 'other');
     res.once('finish', () => record({ method: req.method, route, authorized, status: res.statusCode }));
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -31,6 +38,14 @@ function createFixture(mediaDir, record = () => {}, ssoConfig = null) {
     // Only the disposable loopback test runner changes this fixture's network state.
     if (req.url === '/retry-ready') {
       retryReady = true; res.writeHead(204); return res.end();
+    }
+    if (hlsFiles.has(req.url)) {
+      if (!authorized) { res.writeHead(403); return res.end('Fixture session required'); }
+      const [name, type] = hlsFiles.get(req.url);
+      const file = path.join(mediaDir, 'streams', name);
+      if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, {'Content-Type': type, 'Content-Length': fs.statSync(file).size});
+      return fs.createReadStream(file).pipe(res);
     }
     if (req.url === exportMedia) {
       if (!authorized) { res.writeHead(403); return res.end('Fixture session required'); }
@@ -66,6 +81,11 @@ function createFixture(mediaDir, record = () => {}, ssoConfig = null) {
       if (req.url === '/image-search') {
         return res.end(authorized
           ? '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><h1>Image search fixture active</h1><img alt="Synthetic SHIVA image" width="160" height="120" src="data:image/png;base64,' + searchPng + '">'
+          : '<h1>Fixture signed out</h1>');
+      }
+      if (req.url === '/streams-hls') {
+        return res.end(authorized
+          ? '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><h1>HLS fixture active</h1><video preload="none" data-src="/media/shiva-hls/fixture.m3u8"></video>'
           : '<h1>Fixture signed out</h1>');
       }
       if (req.url === '/export-page') {
