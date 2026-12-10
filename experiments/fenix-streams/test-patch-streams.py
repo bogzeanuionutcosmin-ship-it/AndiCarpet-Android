@@ -20,6 +20,9 @@ class Streams(unittest.TestCase):
             (menu / 'compose').mkdir(parents=True)
             target.mkdir(parents=True)
             (app/'build.gradle').write_text(port['GRADLE_ANCHOR'])
+            maven = root / port['MAVEN_REPOSITORIES']
+            maven.parent.mkdir(parents=True, exist_ok=True)
+            maven.write_text(port['MAVEN_ANCHOR'])
             (main/'AndroidManifest.xml').write_text(port['MANIFEST_ANCHOR'])
             (menu/'MenuDialogFragment.kt').write_text(port['DIALOG'])
             (menu/'compose/MainMenu.kt').write_text(port['MENU_PARAMETER'] + port['MENU_ANCHOR'])
@@ -38,6 +41,7 @@ class Streams(unittest.TestCase):
             mp3_source = port['REPO'] / 'app/src/main/java/org/shiva/video/Mp3Export.java'
             (target/'Mp3Export.java').write_text(mp3_source.read_text().replace('StreamDownloads.Job', 'ShivaExportQueue.Job'))
             port['patch'](root, include_engine=False)
+            self.assertIn('content { includeGroup("io.github.junkfood02.youtubedl-android") }', maven.read_text())
             parser = root / 'ParseJava.java'
             parser.write_text('''
 import com.sun.source.util.JavacTask;

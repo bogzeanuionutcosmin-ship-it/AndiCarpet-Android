@@ -62,7 +62,7 @@ run_mozilla() {
     fi
     if ((delay == 0)) ||
        ! grep -Fq 'Received status code 429 from server: Too Many Requests' "$log" ||
-       ! grep -Fq 'https://repo.maven.apache.org/maven2/' "$log"; then
+       ! grep -Eq 'https://(repo\.maven\.apache\.org|repo1\.maven\.org)/maven2/' "$log"; then
       break
     fi
     echo "Maven Central rate-limited a dependency request. Retrying the Mozilla build command after $delay seconds."

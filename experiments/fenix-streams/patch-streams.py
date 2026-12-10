@@ -9,6 +9,15 @@ LOCAL = Path(__file__).resolve().parent
 REPO = LOCAL.parent.parent
 REVISION = '33d569888c777e03a147c8318550602589eca55d'
 SHIVA = 'org/shiva/video'
+MAVEN_REPOSITORIES = Path('mobile/android/gradle/mozconfig.gradle')
+MAVEN_ANCHOR = 'gradle.ext.configureMavenRepositories = { handler ->\n'
+MAVEN_NEW = MAVEN_ANCHOR + '''    // Use the canonical Maven Central endpoint for the SHIVA video engine.
+    // Restrict it to this group so Mozilla's other repositories keep their normal routing.
+    handler.maven {
+        url = "https://repo1.maven.org/maven2/"
+        content { includeGroup("io.github.junkfood02.youtubedl-android") }
+    }
+'''
 PORTS = (
     'DiagnosticJournal', 'DirectDownloadCheckpoint', 'DirectTransfer', 'DownloadError',
     'DownloadRetrySource', 'DownloadsPanel', 'MediaHealth', 'MediaPreview', 'RetrySourceVault',
@@ -231,6 +240,7 @@ def patch(root, include_engine=True):
     upstream = main / 'java/org/mozilla/fenix'
     legacy = REPO / 'app/src/main'
     gradle = app / 'build.gradle'
+    maven = root / MAVEN_REPOSITORIES
     manifest = main / 'AndroidManifest.xml'
     menu = upstream / 'components/menu/compose/MainMenu.kt'
     dialog = upstream / 'components/menu/MenuDialogFragment.kt'
@@ -253,6 +263,7 @@ def patch(root, include_engine=True):
     private static void convert(File input,File output,Cancellation cancellation)throws Exception{''')
     changes = {
         gradle: replace(gradle.read_text(), GRADLE_ANCHOR, GRADLE_NEW),
+        maven: replace(maven.read_text(), MAVEN_ANCHOR, MAVEN_NEW),
         manifest: replace(manifest.read_text(), MANIFEST_ANCHOR, MANIFEST_NEW),
         application: replace(application.read_text(), PORT_APP, PORT_APP_NEW),
         menu: replace(replace(menu.read_text(), MENU_PARAMETER, MENU_PARAMETER +
