@@ -11,11 +11,13 @@ REVISION = '33d569888c777e03a147c8318550602589eca55d'
 SHIVA = 'org/shiva/video'
 MAVEN_REPOSITORIES = Path('mobile/android/gradle/mozconfig.gradle')
 MAVEN_ANCHOR = 'gradle.ext.configureMavenRepositories = { handler ->\n'
-MAVEN_NEW = MAVEN_ANCHOR + '''    // Use the canonical Maven Central endpoint for the SHIVA video engine.
-    // Restrict it to this group so Mozilla's other repositories keep their normal routing.
-    handler.maven {
-        url = "https://repo1.maven.org/maven2/"
-        content { includeGroup("io.github.junkfood02.youtubedl-android") }
+MAVEN_NEW = MAVEN_ANCHOR + '''    // The SHIVA build verifies the pinned Maven Central files before Gradle resolves them.
+    def shivaVideoMaven = System.getenv("SHIVA_VIDEO_MAVEN")
+    if (shivaVideoMaven) {
+        handler.maven {
+            url = new File(shivaVideoMaven).toURI()
+            content { includeGroup("io.github.junkfood02.youtubedl-android") }
+        }
     }
 '''
 PORTS = (

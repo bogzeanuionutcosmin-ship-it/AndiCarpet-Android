@@ -3,6 +3,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 spec = importlib.util.spec_from_file_location('runtime', Path(__file__).parent.parent / 'fenix-runtime/android-test.py')
 runtime = importlib.util.module_from_spec(spec)
@@ -32,6 +33,15 @@ runtime.wait_label(('32 × 24 • două variante pregătite',), timeout=45)
 runtime.wait_label(('Decupează imaginea',), press=True, timeout=20)
 runtime.wait_label(('Trasează un dreptunghi pe imagine. Poți redesena selecția.',), timeout=20)
 runtime.wait_label(('Anulează',), press=True, timeout=15)
-runtime.adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-runtime.wait_label(('Image search fixture active',), timeout=35)
+try:
+    # Wait until the crop window is gone before Back targets the search Activity.
+    runtime.wait_label(('Alege poză',), timeout=15)
+    runtime.adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    runtime.wait_label(('Image search fixture active',), timeout=35)
+except AssertionError:
+    work = Path(os.environ['RUNNER_TEMP']) / 'fenix-runtime'
+    (work / 'failure-ui.xml').write_text(ET.tostring(runtime.screen(), encoding='unicode'))
+    activities = runtime.adb('shell', 'dumpsys', 'activity', 'activities')
+    print('\n'.join(line for line in activities.splitlines() if 'ResumedActivity' in line), flush=True)
+    raise
 print('PASS: a long-pressed browser image decodes into the two local search variants and offers crop without upload', flush=True)
