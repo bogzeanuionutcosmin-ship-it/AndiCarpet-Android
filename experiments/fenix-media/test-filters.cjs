@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {parseHosts, filterRequest} = require('./filters/background.js');
+const {parseHosts, filterRequest, filterAcknowledgment} = require('./filters/background.js');
 
 const rules = parseHosts('# source\r\nADS.example\nspecific.tracker.test\nhttps://invalid.example/path\n');
 
@@ -36,4 +36,9 @@ test('private requests use the global rule without remembering a top-level host'
   assert.equal(filterRequest({
     type:'image',tabId:1,incognito:true,url:'https://ads.example/ad',documentUrl:'https://reader.test/'
   },rules,config,top),true);
+});
+
+test('acknowledgment reports usable rules and never claims readiness for an empty list', () => {
+  assert.deepEqual(filterAcknowledgment(7, rules), {revision:7, rulesReady:true});
+  assert.deepEqual(filterAcknowledgment(8, parseHosts('# unavailable\n')), {revision:8, rulesReady:false});
 });

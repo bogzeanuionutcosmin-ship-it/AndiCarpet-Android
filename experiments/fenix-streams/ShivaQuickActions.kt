@@ -9,7 +9,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.res.painterResource
 import mozilla.components.browser.state.selector.selectedTab
 import mozilla.components.browser.state.store.BrowserStore
@@ -30,6 +35,20 @@ fun ShivaQuickActions(activity: AppCompatActivity, store: BrowserStore) {
             ShivaAppProtection.authorized(activity)
     }
     val media = ShivaMediaBridge.eligible(activity, page)
+    val applied by ShivaBrowserFilters.appliedPolicy.collectAsState()
+    val adStatus = ShivaBrowserFilters.status(applied, page)
+    val adLabel = when (adStatus) {
+        ShivaBrowserFilters.Status.ACTIVE -> "Filtru activ"
+        ShivaBrowserFilters.Status.OFF -> "Dezactivat"
+        ShivaBrowserFilters.Status.EXCEPTION -> "Excepție pentru site"
+        ShivaBrowserFilters.Status.WAITING -> "În așteptarea confirmării"
+        ShivaBrowserFilters.Status.UNAVAILABLE -> "Filtru indisponibil pentru această pagină"
+    }
+    val adTint = when (adStatus) {
+        ShivaBrowserFilters.Status.ACTIVE -> Color(0xFF2E9D62)
+        ShivaBrowserFilters.Status.WAITING, ShivaBrowserFilters.Status.UNAVAILABLE -> Color(0xFFD19A32)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Row(
         modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -49,15 +68,27 @@ fun ShivaQuickActions(activity: AppCompatActivity, store: BrowserStore) {
         QuickAction(R.drawable.shiva_quick_search, "Caută imagini SHIVA", true) {
             if (current()) ShivaImageSearchActivity.open(activity)
         }
-        QuickAction(R.drawable.shiva_quick_shield, "AdBlock SHIVA", true) {
+        QuickAction(R.drawable.shiva_quick_shield, "AdBlock SHIVA", true, adTint, adLabel) {
             if (current()) ShivaBrowserFilters.open(activity, page, store.state.selectedTab?.engineState?.engineSession, current)
         }
     }
 }
 
 @Composable
-private fun QuickAction(icon: Int, label: String, enabled: Boolean, action: () -> Unit) {
-    IconButton(onClick = action, enabled = enabled) {
-        Icon(painter = painterResource(icon), contentDescription = label)
+private fun QuickAction(
+    icon: Int,
+    label: String,
+    enabled: Boolean,
+    tint: Color? = null,
+    status: String? = null,
+    action: () -> Unit,
+) {
+    val modifier = if (status == null) Modifier else Modifier.semantics { stateDescription = status }
+    IconButton(onClick = action, enabled = enabled, modifier = modifier) {
+        if (tint == null) {
+            Icon(painter = painterResource(icon), contentDescription = label)
+        } else {
+            Icon(painter = painterResource(icon), contentDescription = label, tint = tint)
+        }
     }
 }

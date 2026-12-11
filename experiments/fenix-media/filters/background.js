@@ -33,8 +33,12 @@ function filterRequest(details, rules, config, pageHosts) {
   return !config.exceptions.has(top) && containsHost(rules, host(details.url));
 }
 
+function filterAcknowledgment(revision, rules) {
+  return {revision, rulesReady: rules.size > 0};
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {parseHosts, filterRequest};
+  module.exports = {parseHosts, filterRequest, filterAcknowledgment};
 } else {
   const policy = {enabled: false, exceptions: new Set()};
   const pageHosts = new Map();
@@ -48,7 +52,7 @@ if (typeof module !== 'undefined' && module.exports) {
     policy.enabled = config.enabled === true;
     policy.exceptions = new Set(Array.isArray(config.exceptions) ? config.exceptions : []);
     await loaded;
-    port.postMessage({revision: config.revision});
+    port.postMessage(filterAcknowledgment(config.revision, rules));
   });
   browser.tabs.onRemoved.addListener(tabId => pageHosts.delete(tabId));
   browser.webRequest.onBeforeRequest.addListener(

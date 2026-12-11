@@ -9,6 +9,8 @@ import android.widget.Toast
 import java.net.URI
 import java.util.Locale
 import java.util.WeakHashMap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import mozilla.components.concept.engine.Engine
 import mozilla.components.concept.engine.EngineSession
 import mozilla.components.concept.engine.webextension.MessageHandler
@@ -26,7 +28,22 @@ object ShivaBrowserFilters {
     private val main = Handler(Looper.getMainLooper())
     private var extension: WebExtension? = null
     private var revision = 0L
+    data class AppliedPolicy(val enabled: Boolean, val exceptions: Set<String>, val rulesReady: Boolean)
+    enum class Status { WAITING, OFF, EXCEPTION, ACTIVE, UNAVAILABLE }
+    private data class PendingPolicy(val revision: Long, val connection: Port, val enabled: Boolean, val exceptions: Set<String>)
+    private var pendingPolicy: PendingPolicy? = null
+    private val confirmed = MutableStateFlow<AppliedPolicy?>(null)
+    val appliedPolicy = confirmed.asStateFlow()
     private var onApplied: (() -> Unit)? = null
+
+    fun status(policy: AppliedPolicy?, page: String): Status = when {
+        policy == null -> Status.WAITING
+        !policy.enabled -> Status.OFF
+        host(page) in policy.exceptions -> Status.EXCEPTION
+        !policy.rulesReady -> Status.UNAVAILABLE
+        !BrowserSession.safeUrl(page) -> Status.UNAVAILABLE
+        else -> Status.ACTIVE
+    }
     private val desktopSessions = WeakHashMap<EngineSession, Boolean>()
 
     private fun settings(context: Context) = context.getSharedPreferences("browser_settings", Context.MODE_PRIVATE)
@@ -59,21 +76,37 @@ object ShivaBrowserFilters {
                 engine.setAllowedInPrivateBrowsing(installed, true,
                     onSuccess = { connect(application, it) }, onError = { connect(application, installed) })
             }
-        }, onError = { main.post { extension = null } })
+        }, onError = { main.post { extension = null; pendingPolicy = null; confirmed.value = null; onApplied = null } })
     }
 
     private fun connect(context: Context, installed: WebExtension) {
         extension = installed
+        confirmed.value = null
+        pendingPolicy = null
         installed.registerBackgroundMessageHandler(CHANNEL, object : MessageHandler {
             override fun onPortConnected(port: Port) {
-                main.post { publish(context) }
+                main.post { if (extension === installed) publish(context) }
+            }
+
+            override fun onPortDisconnected(port: Port) {
+                main.post {
+                    if (extension === installed && installed.getConnectedPort(CHANNEL) == null) {
+                        pendingPolicy = null
+                        confirmed.value = null
+                        onApplied = null
+                    }
+                }
             }
 
             override fun onPortMessage(message: Any, port: Port) {
                 main.post {
+                    val sent = pendingPolicy ?: return@post
                     if (extension === installed && port.name() == CHANNEL && port.engineSession == null &&
-                        message is JSONObject && message.optLong("revision") == revision
+                        installed.getConnectedPort(CHANNEL) === sent.connection &&
+                        message is JSONObject && message.optLong("revision", -1L) == sent.revision
                     ) {
+                        pendingPolicy = null
+                        confirmed.value = AppliedPolicy(sent.enabled, sent.exceptions, message.optBoolean("rulesReady", false))
                         val action = onApplied
                         onApplied = null
                         action?.invoke()
@@ -138,18 +171,30 @@ object ShivaBrowserFilters {
     }
 
     private fun publish(context: Context, applied: (() -> Unit)? = null): Boolean {
+        // A preference change or reconnect invalidates the previously confirmed policy.
+        confirmed.value = null
+        pendingPolicy = null
+        onApplied = null
         val port = extension?.getConnectedPort(CHANNEL) ?: return false
         val sent = ++revision
+        val policy = PendingPolicy(sent, port, enabled(context), exceptions(context).toSet())
+        pendingPolicy = policy
         onApplied = applied
-        val config = JSONObject().put("revision", sent).put("enabled", enabled(context))
-            .put("exceptions", JSONArray(exceptions(context).toList()))
+        val config = JSONObject().put("revision", sent).put("enabled", policy.enabled)
+            .put("exceptions", JSONArray(policy.exceptions.toList()))
         return try {
             port.postMessage(config)
-            if (applied != null) main.postDelayed({
-                if (revision == sent) onApplied = null
+            main.postDelayed({
+                if (pendingPolicy === policy) {
+                    pendingPolicy = null
+                    confirmed.value = null
+                    onApplied = null
+                }
             }, 5_000L)
             true
         } catch (_: RuntimeException) {
+            pendingPolicy = null
+            confirmed.value = null
             onApplied = null
             false
         }

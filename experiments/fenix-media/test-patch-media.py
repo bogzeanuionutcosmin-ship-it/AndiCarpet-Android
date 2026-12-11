@@ -49,6 +49,11 @@ class PatchTest(unittest.TestCase):
             self.assertTrue((main/'assets/shiva-filters/manifest.json').exists())
             self.assertTrue((main/'java/org/shiva/video/ShivaBrowserFilters.kt').exists())
             self.assertTrue((main/'java/org/shiva/video/SmartLinkProvider.java').exists())
+            filters = (main/'java/org/shiva/video/ShivaBrowserFilters.kt').read_text()
+            self.assertIn('installed.getConnectedPort(CHANNEL) === sent.connection', filters)
+            self.assertIn('message.optLong("revision", -1L) == sent.revision', filters)
+            self.assertIn('message.optBoolean("rulesReady", false)', filters)
+            self.assertIn('confirmed.value = null', filters)
             bridge = (main/'java/org/shiva/video/ShivaMediaBridge.kt').read_text()
             # GeckoPort wrappers are recreated for every callback; never compare them directly.
             self.assertIn('extension.getConnectedPort(CHANNEL) !== request.connection', bridge)
