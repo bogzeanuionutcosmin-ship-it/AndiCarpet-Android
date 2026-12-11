@@ -18,7 +18,11 @@ class IntegrationPatch(unittest.TestCase):
             settings.write_text('fun onCreatePreferences() {\n'+module.ANCHOR+'}\n')
             (source / 'org/mozilla/fenix/FenixApplication.kt').write_text(module.APP_ANCHOR)
             (source / 'org/mozilla/fenix/HomeActivity.kt').write_text(module.SECURE_ANCHOR + '\n' + module.TRANSLATION_ANCHOR)
+            banner = source / 'org/mozilla/fenix/browser/TranslationsBannerIntegration.kt'
+            banner.parent.mkdir(parents=True)
+            banner.write_text(module.BANNER_ANCHOR)
             module.patch(root)
+            self.assertEqual(banner.read_text(), module.BANNER_INSERT)
             self.assertIn(module.APP_INSERT, (source / 'org/mozilla/fenix/FenixApplication.kt').read_text())
             self.assertIn(module.SECURE_INSERT, (source / 'org/mozilla/fenix/HomeActivity.kt').read_text())
             self.assertIn(module.TRANSLATION_INSERT, (source / 'org/mozilla/fenix/HomeActivity.kt').read_text())

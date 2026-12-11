@@ -57,6 +57,21 @@ object ShivaMigrationPreferences {
                 }
             }
         })
+        category.addPreference(SwitchPreferenceCompat(context).apply {
+            key = "shiva_show_translation_banner"
+            title = "Afișează bara de traducere"
+            summary = "Afișează comenzile Firefox în partea de jos la revenirea în browser"
+            isPersistent = false
+            isChecked = ShivaAutomaticTranslation.showBanner(context)
+            setOnPreferenceChangeListener { _, value ->
+                if (!authorized(fragment) || value !is Boolean) {
+                    false
+                } else {
+                    ShivaAutomaticTranslation.setShowBanner(context, value)
+                    true
+                }
+            }
+        })
         val migration = Preference(context).apply {
             key = "shiva_import_normal_metadata"
             title = "Importă datele SHIVA"

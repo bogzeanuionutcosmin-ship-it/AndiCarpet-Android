@@ -17,9 +17,14 @@ import org.mozilla.fenix.ext.components
 /** Uses the native on-device translator for the selected page and keeps SHIVA's original switch. */
 object ShivaAutomaticTranslation {
     private const val KEY = "auto_translate_english"
+    private const val BANNER = "show_translation_banner"
     private fun preferences(context: Context) = context.getSharedPreferences("browser_settings", Context.MODE_PRIVATE)
     fun enabled(context: Context): Boolean = preferences(context).getBoolean(KEY, true)
     fun setEnabled(context: Context, enabled: Boolean) = preferences(context).edit().putBoolean(KEY, enabled).apply()
+
+    // Default to the compact SHIVA UI. The user may restore the native banner independently.
+    fun showBanner(context: Context): Boolean = preferences(context).getBoolean(BANNER, false)
+    fun setShowBanner(context: Context, enabled: Boolean) = preferences(context).edit().putBoolean(BANNER, enabled).apply()
 
     fun attach(activity: HomeActivity) {
         val store = activity.components.core.store

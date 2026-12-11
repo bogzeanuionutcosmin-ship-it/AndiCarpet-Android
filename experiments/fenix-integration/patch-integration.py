@@ -24,6 +24,9 @@ SECURE_INSERT = '        if (org.shiva.video.ShivaAppProtection.enabled(this) ||
 TRANSLATION_ANCHOR = '        restorePendingSendToDevicesTab(savedInstanceState)\n'
 TRANSLATION_INSERT = '        org.shiva.video.ShivaAutomaticTranslation.attach(this)\n'
 
+BANNER_ANCHOR = "                if (it.pageTranslationStatus.isTranslated) {"
+BANNER_INSERT = "                if (it.pageTranslationStatus.isTranslated &&\n                    org.shiva.video.ShivaAutomaticTranslation.showBanner(binding.root.context)\n                ) {"
+
 
 def patch(root):
     app = root / 'mobile/android/fenix/app/src/main/java'
@@ -34,6 +37,10 @@ def patch(root):
     application = app / 'org/mozilla/fenix/FenixApplication.kt'
     home = app / 'org/mozilla/fenix/HomeActivity.kt'
     application_source, home_source = application.read_text(), home.read_text()
+    banner = app / 'org/mozilla/fenix/browser/TranslationsBannerIntegration.kt'
+    banner_source = banner.read_text()
+    if banner_source.count(BANNER_ANCHOR) != 1 or BANNER_INSERT in banner_source:
+        raise ValueError('Unexpected translation banner context')
     if (application_source.count(APP_ANCHOR) != 1 or home_source.count(SECURE_ANCHOR) != 1
             or home_source.count(TRANSLATION_ANCHOR) != 1):
         raise ValueError('Unexpected native application-lock context')
@@ -52,6 +59,7 @@ def patch(root):
     application.write_text(application_source.replace(APP_ANCHOR, APP_INSERT, 1))
     home.write_text(home_source.replace(SECURE_ANCHOR, SECURE_INSERT, 1)
                     .replace(TRANSLATION_ANCHOR, TRANSLATION_ANCHOR + TRANSLATION_INSERT, 1))
+    banner.write_text(banner_source.replace(BANNER_ANCHOR, BANNER_INSERT, 1))
 
 
 if __name__ == '__main__':
