@@ -253,6 +253,15 @@ QUICK_BOTTOM_NEW = "                                        if (customTabSession
 QUICK_ICONS = {'preview': 'preview', 'stream': 'go', 'downloads': 'downloads',
                'image': 'image', 'search': 'image_search', 'shield': 'shield'}
 
+DOWNLOADS_FRAGMENT = "                onItemClick = { openItem(it) },"
+DOWNLOADS_FRAGMENT_NEW = "                onItemClick = { openItem(it) },\n                onShivaTransfers = {\n                    val host = activity\n                    if (host is org.mozilla.fenix.HomeActivity &&\n                        !host.browsingModeManager.mode.isPrivate &&\n                        org.shiva.video.ShivaAppProtection.authorized(host)\n                    ) {\n                        org.shiva.video.ShivaDownloadsActivity.open(host)\n                    }\n                }.takeIf {\n                    val host = activity as? org.mozilla.fenix.HomeActivity\n                    host != null && !host.browsingModeManager.mode.isPrivate &&\n                        org.shiva.video.ShivaAppProtection.authorized(host)\n                },"
+DOWNLOADS_SCREEN = "    onItemClick: (FileItem) -> Unit,\n) {"
+DOWNLOADS_SCREEN_NEW = "    onItemClick: (FileItem) -> Unit,\n    onShivaTransfers: (() -> Unit)? = null,\n) {"
+DOWNLOADS_ACTION = "                actions = {\n                    if (uiState.isSettingsIconVisible) {"
+DOWNLOADS_ACTION_NEW = "                actions = {\n                    if (onShivaTransfers != null && uiState.isSettingsIconVisible) {\n                        IconButton(\n                            onClick = onShivaTransfers,\n                            contentDescription = \"Transferuri multimedia SHIVA\",\n                        ) {\n                            Icon(\n                                painter = painterResource(R.drawable.shiva_quick_downloads),\n                                contentDescription = null,\n                                tint = toolbarConfig.iconColor,\n                            )\n                        }\n                    }\n                    if (uiState.isSettingsIconVisible) {"
+DOWNLOADS_DOC = " * @param onItemClick Callback invoked when a download item is clicked."
+DOWNLOADS_DOC_NEW = " * @param onItemClick Callback invoked when a download item is clicked.\n * @param onShivaTransfers Optional shortcut to the authorized SHIVA multimedia queue."
+
 def patch(root, include_engine=True):
     app = root / 'mobile/android/fenix/app'
     main = app / 'src/main'
@@ -269,6 +278,8 @@ def patch(root, include_engine=True):
     base_browser = upstream / 'browser/BaseBrowserFragment.kt'
     toolbar = upstream / 'components/toolbar/BrowserToolbarComposable.kt'
     home = upstream / 'HomeActivity.kt'
+    downloads_fragment = upstream / 'downloads/listscreen/DownloadFragment.kt'
+    downloads_screen = upstream / 'downloads/listscreen/DownloadsScreen.kt'
     context_menu = root / CONTEXT_MENU
     thumbnails = root / THUMBNAILS
     mp3 = target / 'Mp3Export.java'
@@ -297,6 +308,9 @@ def patch(root, include_engine=True):
         base_browser: replace(base_browser.read_text(), CONTEXT_CALL, CONTEXT_CALL_NEW),
         toolbar: replace(replace(toolbar.read_text(), QUICK_TOP, QUICK_TOP_NEW), QUICK_BOTTOM, QUICK_BOTTOM_NEW),
         home: replace(home.read_text(), TOUCH, TOUCH_NEW),
+        downloads_fragment: replace(downloads_fragment.read_text(), DOWNLOADS_FRAGMENT, DOWNLOADS_FRAGMENT_NEW),
+        downloads_screen: replace(replace(replace(downloads_screen.read_text(), DOWNLOADS_SCREEN, DOWNLOADS_SCREEN_NEW),
+                                           DOWNLOADS_ACTION, DOWNLOADS_ACTION_NEW), DOWNLOADS_DOC, DOWNLOADS_DOC_NEW),
         context_menu: replace(replace(context_menu.read_text(), CONTEXT_PARAM, CONTEXT_PARAM_NEW), CONTEXT_SHOW, CONTEXT_SHOW_NEW),
         thumbnails: replace(replace(replace(thumbnails.read_text(), THUMBNAIL_PARAMETER, THUMBNAIL_PARAMETER_NEW),
                                     CAPTURE, CAPTURE_NEW), SAVED_THUMBNAIL, SAVED_THUMBNAIL_NEW),

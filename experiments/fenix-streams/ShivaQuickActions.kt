@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.res.painterResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.navigation.fragment.NavHostFragment
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -98,7 +99,13 @@ fun ShivaQuickActions(activity: AppCompatActivity, store: BrowserStore) {
                 if (current()) ShivaStreamTools.open(activity, page, current)
             }
             QuickAction(R.drawable.shiva_quick_downloads, "Transferuri SHIVA", true) {
-                if (current()) ShivaDownloadsActivity.open(activity)
+                if (current()) {
+                    val host = activity.supportFragmentManager.findFragmentById(R.id.container) as? NavHostFragment
+                    val nav = host?.navController
+                    if (nav?.currentDestination?.id == R.id.browserFragment) {
+                        nav.navigate(R.id.action_global_downloadsFragment)
+                    }
+                }
             }
             QuickAction(R.drawable.shiva_quick_image, "Galerie SHIVA", ShivaLocalMediaBridge.eligible(activity)) {
                 if (current()) ShivaLocalMediaBridge.open(activity)
