@@ -246,6 +246,13 @@ def gecko_source(name, source):
     return source
 
 
+QUICK_TOP = "                                            settings.shouldUseMinimalBottomToolbarWhenEnteringText,\n                                    )\n                                    if (customTabSession == null) {"
+QUICK_TOP_NEW = "                                            settings.shouldUseMinimalBottomToolbarWhenEnteringText,\n                                    )\n                                    if (customTabSession == null && !isSearching && !isSearchActive) {\n                                        org.shiva.video.ShivaQuickActions(activity, browserStore)\n                                    }\n                                    if (customTabSession == null) {"
+QUICK_BOTTOM = "                                        navigationBarContent?.invoke()"
+QUICK_BOTTOM_NEW = "                                        if (customTabSession == null && !isSearching && !isSearchActive) {\n                                            org.shiva.video.ShivaQuickActions(activity, browserStore)\n                                        }\n                                        navigationBarContent?.invoke()"
+QUICK_ICONS = {'preview': 'preview', 'stream': 'go', 'downloads': 'downloads',
+               'image': 'image', 'search': 'image_search', 'shield': 'shield'}
+
 def patch(root, include_engine=True):
     app = root / 'mobile/android/fenix/app'
     main = app / 'src/main'
@@ -260,6 +267,7 @@ def patch(root, include_engine=True):
     application = upstream / 'FenixApplication.kt'
     browser = upstream / 'browser/BrowserFragment.kt'
     base_browser = upstream / 'browser/BaseBrowserFragment.kt'
+    toolbar = upstream / 'components/toolbar/BrowserToolbarComposable.kt'
     home = upstream / 'HomeActivity.kt'
     context_menu = root / CONTEXT_MENU
     thumbnails = root / THUMBNAILS
@@ -287,6 +295,7 @@ def patch(root, include_engine=True):
                                  ' + createShivaImageDownloadCandidate()\n'), IMAGE_METHOD, IMAGE_METHOD_NEW),
                          THUMBNAIL_FEATURE, THUMBNAIL_FEATURE_NEW),
         base_browser: replace(base_browser.read_text(), CONTEXT_CALL, CONTEXT_CALL_NEW),
+        toolbar: replace(replace(toolbar.read_text(), QUICK_TOP, QUICK_TOP_NEW), QUICK_BOTTOM, QUICK_BOTTOM_NEW),
         home: replace(home.read_text(), TOUCH, TOUCH_NEW),
         context_menu: replace(replace(context_menu.read_text(), CONTEXT_PARAM, CONTEXT_PARAM_NEW), CONTEXT_SHOW, CONTEXT_SHOW_NEW),
         thumbnails: replace(replace(replace(thumbnails.read_text(), THUMBNAIL_PARAMETER, THUMBNAIL_PARAMETER_NEW),
@@ -296,10 +305,12 @@ def patch(root, include_engine=True):
     copies = {target / f'{name}.java': gecko_source(name, (legacy/'java'/SHIVA/f'{name}.java').read_text()).encode()
               for name in PORTS}
     for name in ('ShivaGeckoConnection.java', 'ShivaGeckoMediaSource.java', 'ShivaDownloadsActivity.java',
-                 'ShivaStreamTools.kt', 'ShivaImageHold.kt'):
+                 'ShivaStreamTools.kt', 'ShivaImageHold.kt', 'ShivaQuickActions.kt'):
         copies[target / name] = (LOCAL / name).read_bytes()
     for icon in ('report', 'external', 'reload'):
         copies[main / f'res/drawable/shiva_transfer_{icon}.xml'] = (legacy / f'res/drawable/ic_{icon}.xml').read_bytes()
+    for name, original in QUICK_ICONS.items():
+        copies[main / f'res/drawable/shiva_quick_{name}.xml'] = (legacy / f'res/drawable/ic_{original}.xml').read_bytes()
     if include_engine:
         copies[main/'res/raw/shiva_ytdlp'] = (legacy/'res/raw/shiva_ytdlp').read_bytes()
     if any(dst.exists() for dst in copies):

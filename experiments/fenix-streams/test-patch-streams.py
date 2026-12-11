@@ -28,6 +28,9 @@ class Streams(unittest.TestCase):
             (menu/'compose/MainMenu.kt').write_text(port['MENU_PARAMETER'] + port['MENU_ANCHOR'])
             (fenix/'FenixApplication.kt').write_text(port['PORT_APP'])
             (fenix/'browser').mkdir()
+            toolbar = fenix/'components/toolbar/BrowserToolbarComposable.kt'
+            toolbar.parent.mkdir(parents=True)
+            toolbar.write_text(port['QUICK_TOP']+'\n'+port['QUICK_BOTTOM'])
             (fenix/'browser/BrowserFragment.kt').write_text(
                 port['IMAGE_CANDIDATE']+port['IMAGE_METHOD']+port['THUMBNAIL_FEATURE'])
             (fenix/'browser/BaseBrowserFragment.kt').write_text(port['CONTEXT_CALL'])
@@ -41,6 +44,15 @@ class Streams(unittest.TestCase):
             mp3_source = port['REPO'] / 'app/src/main/java/org/shiva/video/Mp3Export.java'
             (target/'Mp3Export.java').write_text(mp3_source.read_text().replace('StreamDownloads.Job', 'ShivaExportQueue.Job'))
             port['patch'](root, include_engine=False)
+            self.assertIn(port['QUICK_TOP_NEW'], toolbar.read_text())
+            self.assertIn(port['QUICK_BOTTOM_NEW'], toolbar.read_text())
+            quick = (target/'ShivaQuickActions.kt').read_text()
+            self.assertIn('selected.id == tab.id', quick)
+            self.assertIn('selected.content.url == page', quick)
+            self.assertIn('ShivaAppProtection.authorized(activity)', quick)
+            self.assertIn('tab.content.private || tab.content.fullScreen', quick)
+            for name in port['QUICK_ICONS']:
+                self.assertTrue((main/f'res/drawable/shiva_quick_{name}.xml').exists())
             self.assertIn('content { includeGroup("io.github.junkfood02.youtubedl-android") }', maven.read_text())
             self.assertIn("central && System.getenv('SHIVA_USE_CENTRAL_MIRROR') == '1'", maven.read_text())
             parser = root / 'ParseJava.java'
