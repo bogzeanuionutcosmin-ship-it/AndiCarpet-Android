@@ -6,7 +6,12 @@ candidate="${1:?candidate APK required}"
 version="${2:?candidate Android version code required}"
 previous="${3:?output path for previous stable APK required}"
 mode="${4:-release}"
-[[ "$mode" == release || "$mode" == x86_64-upgrade-test ]]
+case "$mode" in
+    release) test_abi='' ;;
+    x86_64-upgrade-test) test_abi=x86_64 ;;
+    arm64-upgrade-test) test_abi=arm64-v8a ;;
+    *) exit 1 ;;
+esac
 owner_repo='bogzeanuionutcosmin-ship-it/AndiCarpet-Android'
 package='org.shiva.video'
 apk_name='SHIVA-Video-Downloader.apk'
@@ -69,11 +74,11 @@ candidate_abis="$(native_abis "$candidate")"
     exit 1
 }
 missing_abis="$(LC_ALL=C comm -23 <(printf '%s\n' "$previous_abis") <(printf '%s\n' "$candidate_abis"))"
-if [[ "$mode" == x86_64-upgrade-test ]]; then
-    test "$candidate_abis" = x86_64
+if [[ -n "$test_abi" ]]; then
+    test "$candidate_abis" = "$test_abi"
     libraries="$(unzip -Z1 "$candidate")"
-    grep -Fx 'lib/x86_64/libxul.so' <<< "$libraries" >/dev/null
-    grep -Fx 'lib/x86_64/libshiva_mp3.so' <<< "$libraries" >/dev/null
+    grep -Fx "lib/$test_abi/libxul.so" <<< "$libraries" >/dev/null
+    grep -Fx "lib/$test_abi/libshiva_mp3.so" <<< "$libraries" >/dev/null
 elif [[ -n "$missing_abis" ]]; then
     printf 'Candidate drops native architectures used by existing installations:\n%s\n' "$missing_abis"
     exit 1

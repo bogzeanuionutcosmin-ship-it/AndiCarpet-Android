@@ -18,7 +18,7 @@ esac
 identity_args=()
 media_args=()
 if [[ -n "$upgrade_version" ]]; then
-  [[ "$upgrade_version" =~ ^[1-9][0-9]{0,8}$ && "$abi" == x86_64 && "$mode" == apk ]]
+  [[ "$upgrade_version" =~ ^[1-9][0-9]{0,8}$ && "$mode" == apk ]]
   identity_args=(--upgrade-version "$upgrade_version")
   media_args=(--production)
 fi

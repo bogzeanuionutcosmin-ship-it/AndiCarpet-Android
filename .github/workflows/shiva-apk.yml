@@ -16,10 +16,14 @@ on:
         type: boolean
         default: false
       validate_fenix_upgrade:
-        description: "Test a production-signed Fenix x86_64 upgrade on the disposable emulator"
+        description: "Validate a production-signed Fenix upgrade without publication"
         required: false
         type: boolean
         default: false
+      phone_delivery_certificate:
+        description: "Public RSA certificate (base64 DER) for an encrypted ARM64 phone test APK"
+        required: false
+        type: string
 permissions:
   contents: write
 concurrency:
@@ -31,7 +35,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Require independent Fenix upgrade validation
-        if: inputs.validate_fenix_upgrade
+        if: inputs.validate_fenix_upgrade || inputs.phone_delivery_certificate != ''
         run: |
           echo 'Run Fenix upgrade validation with both other options disabled.'
           exit 1
@@ -174,9 +178,11 @@ jobs:
           cache-cleanup: never
       - name: Assemble Fenix with the existing Android application ID
         timeout-minutes: 65
+        env:
+          TEST_ABI: ${{ inputs.phone_delivery_certificate != '' && 'arm64-v8a' || 'x86_64' }}
         run: |
           export SHIVA_FENIX_UPGRADE_VERSION=$((1000 + GITHUB_RUN_NUMBER))
-          bash experiments/fenix-preview/build.sh x86_64 apk
+          bash experiments/fenix-preview/build.sh "$TEST_ABI" apk
       - name: Record the unsigned candidate checksum
         id: unsigned-checksum
         run: |
@@ -185,7 +191,7 @@ jobs:
           printf 'sha256=%s\n' "${hash%% *}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: SHIVA-unsigned-x86_64-upgrade-test
+          name: SHIVA-unsigned-fenix-upgrade-test
           path: ${{ runner.temp }}/shiva-fenix-upgrade/unsigned-aligned.apk
           if-no-files-found: error
           retention-days: 1
@@ -205,7 +211,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: SHIVA-unsigned-x86_64-upgrade-test
+          name: SHIVA-unsigned-fenix-upgrade-test
           path: ${{ runner.temp }}/shiva-fenix-upgrade
       - name: Verify the transferred unsigned candidate
         env:
@@ -221,12 +227,13 @@ jobs:
           java-version: '17'
       - uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0 emulator system-images;android-35;google_apis;x86_64"
+          packages: ${{ inputs.phone_delivery_certificate != '' && 'build-tools;35.0.0' || 'platform-tools platforms;android-35 build-tools;35.0.0 emulator system-images;android-35;google_apis;x86_64' }}
       - name: Install Linux emulator runtime dependencies
+        if: inputs.phone_delivery_certificate == ''
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6
-      - name: Sign the emulator candidate with the existing identity
+      - name: Sign the test candidate with the existing identity
         env:
           SHIVA_SIGNING_MASTER: ${{ secrets.SHIVA_SIGNING_MASTER }}
         run: |
@@ -244,10 +251,33 @@ jobs:
         id: baseline-fenix
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash tools/verify-shiva-release.sh SHIVA-Video-Downloader.apk "$((1000 + GITHUB_RUN_NUMBER))" "$RUNNER_TEMP/previous-shiva.apk" x86_64-upgrade-test
+          TEST_MODE: ${{ inputs.phone_delivery_certificate != '' && 'arm64-upgrade-test' || 'x86_64-upgrade-test' }}
+        run: bash tools/verify-shiva-release.sh SHIVA-Video-Downloader.apk "$((1000 + GITHUB_RUN_NUMBER))" "$RUNNER_TEMP/previous-shiva.apk" "$TEST_MODE"
       - name: Install the signed Fenix APK over the previous stable release
+        if: inputs.phone_delivery_certificate == ''
         timeout-minutes: 18
         env:
           SHIVA_FENIX_SIGNED_UPGRADE: 'true'
           SHIVA_BASELINE_APK: ${{ steps.baseline-fenix.outputs.apk }}
         run: bash tools/test-shiva-android-runtime.sh
+      - name: Encrypt the signed phone APK for the test recipient
+        if: inputs.phone_delivery_certificate != ''
+        env:
+          RECIPIENT_DER: ${{ inputs.phone_delivery_certificate }}
+        run: |
+          set -euo pipefail
+          umask 077
+          recipient="$RUNNER_TEMP/shiva-phone-recipient.pem"
+          printf '%s' "$RECIPIENT_DER" | base64 --decode | openssl x509 -inform DER -out "$recipient"
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in SHIVA-Video-Downloader.apk \
+            -out "$RUNNER_TEMP/SHIVA-Phone-Test.apk.cms" -recip "$recipient" \
+            -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+      - uses: actions/upload-artifact@v4
+        if: inputs.phone_delivery_certificate != ''
+        with:
+          name: SHIVA-encrypted-phone-test
+          path: ${{ runner.temp }}/SHIVA-Phone-Test.apk.cms
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
