@@ -111,6 +111,7 @@ def wait_label(names, *, onboarding=False, press=False, timeout=90):
     deadline = time.monotonic() + timeout
     launcher_recovered = False
     notification_answered = False
+    tree = None
     while time.monotonic() < deadline:
         try:
             tree = screen()
@@ -157,6 +158,18 @@ def wait_label(names, *, onboarding=False, press=False, timeout=90):
                 navigate('/watch')
                 time.sleep(2)
         time.sleep(1)
+    if (names == ('Download',) and PACKAGE == 'org.shiva.video.browserpreview'
+            and os.environ.get('ANDROID_SERIAL') == 'emulator-5554'):
+        # This control only becomes enabled after the HLS player renders a frame.
+        if tree is not None:
+            print('HLS preview window: ' + ET.tostring(tree, encoding='unicode'), flush=True)
+        try:
+            player_log = adb('logcat', '-d', '-t', '3500', 'ExoPlayerImplInternal:E',
+                             'MediaCodecVideoRenderer:E', 'MediaCodecAudioRenderer:E', 'MediaCodec:E', '*:S',
+                             check=False, timeout=10)
+            print('HLS preview player log:\n' + player_log, flush=True)
+        except subprocess.SubprocessError:
+            pass
     raise AssertionError('Visible fixture controls not found: ' + ', '.join(names))
 
 

@@ -46,7 +46,7 @@ jobs:
             git diff --name-only -z "$build_sha" "$GITHUB_SHA" > "$changed" || return 1
             while IFS= read -r -d '' path; do
               case "$path" in
-                .github/workflows/fenix-runtime-retest.yml|SHIVA.md|experiments/fenix-runtime/android-test.py|experiments/fenix-runtime/test-android-test.py) ;;
+                .github/workflows/fenix-runtime-retest.yml|SHIVA.md|docs/SHIVA_ANDROID_WINDOWS_CHECKPOINT_2026-12-09.md|experiments/fenix-runtime/android-test.py|experiments/fenix-runtime/test-android-test.py) ;;
                 *) echo "Refusing stale APK after application or fixture changes: $path"; return 1 ;;
               esac
             done < "$changed"
