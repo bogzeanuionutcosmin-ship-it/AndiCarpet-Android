@@ -149,12 +149,14 @@ jobs:
           gh release edit "$TAG" --draft=false --latest=false
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | check_release false
 
-  validate-fenix-upgrade:
+  assemble-fenix-upgrade:
     if: github.event_name == 'workflow_dispatch' && inputs.validate_fenix_upgrade && !inputs.publish && !inputs.validate_signed
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 100
+    timeout-minutes: 90
+    outputs:
+      apk-sha256: ${{ steps.unsigned-checksum.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -175,6 +177,44 @@ jobs:
         run: |
           export SHIVA_FENIX_UPGRADE_VERSION=$((1000 + GITHUB_RUN_NUMBER))
           bash experiments/fenix-preview/build.sh x86_64 apk
+      - name: Record the unsigned candidate checksum
+        id: unsigned-checksum
+        run: |
+          set -euo pipefail
+          hash="$(sha256sum "$RUNNER_TEMP/shiva-fenix-upgrade/unsigned-aligned.apk")"
+          printf 'sha256=%s\n' "${hash%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SHIVA-unsigned-x86_64-upgrade-test
+          path: ${{ runner.temp }}/shiva-fenix-upgrade/unsigned-aligned.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+
+  validate-fenix-upgrade:
+    needs: assemble-fenix-upgrade
+    if: github.event_name == 'workflow_dispatch' && inputs.validate_fenix_upgrade && !inputs.publish && !inputs.validate_signed
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: SHIVA-unsigned-x86_64-upgrade-test
+          path: ${{ runner.temp }}/shiva-fenix-upgrade
+      - name: Verify the transferred unsigned candidate
+        env:
+          EXPECTED_SHA256: ${{ needs.assemble-fenix-upgrade.outputs.apk-sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          cd "$RUNNER_TEMP/shiva-fenix-upgrade"
+          printf '%s  unsigned-aligned.apk\n' "$EXPECTED_SHA256" | sha256sum --strict -c -
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
