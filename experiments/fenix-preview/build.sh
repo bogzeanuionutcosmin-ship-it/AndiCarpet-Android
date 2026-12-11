@@ -53,10 +53,10 @@ export JAVA_HOME="$(dirname "$(dirname "$java_bin")")"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
 bash "$repo/experiments/fenix-local-export/build-mp3.sh" "$source_dir" "$abi"
 run_mozilla() {
-  local log status delay
+  local log status delay central_mirror=0
   log="$(mktemp "$RUNNER_TEMP/fenix-gradle.XXXXXX")"
   for delay in 60 120 0; do
-    if ./mach "$@" 2>&1 | tee "$log"; then
+    if SHIVA_USE_CENTRAL_MIRROR="$central_mirror" ./mach "$@" 2>&1 | tee "$log"; then
       rm -f "$log"
       return 0
     else
@@ -64,10 +64,11 @@ run_mozilla() {
     fi
     if ((delay == 0)) ||
        ! grep -Fq 'Received status code 429 from server: Too Many Requests' "$log" ||
-       ! grep -Eq 'https://(repo\.maven\.apache\.org|repo1\.maven\.org)/maven2/' "$log"; then
+       ! grep -Eq 'https://(repo\.maven\.apache\.org|repo1\.maven\.org|maven-central\.storage-download\.googleapis\.com)/maven2/' "$log"; then
       break
     fi
-    echo "Maven Central rate-limited a dependency request. Retrying the Mozilla build command after $delay seconds."
+    central_mirror=1
+    echo "Maven Central rate-limited a dependency request. Retrying through its Google mirror after $delay seconds."
     sleep "$delay"
   done
   rm -f "$log"

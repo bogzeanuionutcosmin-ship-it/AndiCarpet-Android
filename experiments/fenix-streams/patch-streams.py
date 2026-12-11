@@ -11,6 +11,13 @@ REVISION = '33d569888c777e03a147c8318550602589eca55d'
 SHIVA = 'org/shiva/video'
 MAVEN_REPOSITORIES = Path('mobile/android/gradle/mozconfig.gradle')
 MAVEN_ANCHOR = 'gradle.ext.configureMavenRepositories = { handler ->\n'
+MAVEN_URL = '            url = repository\n'
+MAVEN_URL_NEW = '''            def central = repository.toString().replaceAll('/+$', '') in [
+                'https://repo.maven.apache.org/maven2', 'https://repo1.maven.org/maven2',
+            ]
+            url = central && System.getenv('SHIVA_USE_CENTRAL_MIRROR') == '1' ?
+                'https://maven-central.storage-download.googleapis.com/maven2' : repository
+'''
 MAVEN_NEW = MAVEN_ANCHOR + '''    // The SHIVA build verifies the pinned Maven Central files before Gradle resolves them.
     def shivaVideoMaven = System.getenv("SHIVA_VIDEO_MAVEN")
     if (shivaVideoMaven) {
@@ -269,7 +276,7 @@ def patch(root, include_engine=True):
     private static void convert(File input,File output,Cancellation cancellation)throws Exception{''')
     changes = {
         gradle: replace(gradle.read_text(), GRADLE_ANCHOR, GRADLE_NEW),
-        maven: replace(maven.read_text(), MAVEN_ANCHOR, MAVEN_NEW),
+        maven: replace(replace(maven.read_text(), MAVEN_ANCHOR, MAVEN_NEW), MAVEN_URL, MAVEN_URL_NEW),
         manifest: replace(manifest.read_text(), MANIFEST_ANCHOR, MANIFEST_NEW),
         application: replace(application.read_text(), PORT_APP, PORT_APP_NEW),
         menu: replace(replace(menu.read_text(), MENU_PARAMETER, MENU_PARAMETER +
