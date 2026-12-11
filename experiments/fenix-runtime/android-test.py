@@ -22,8 +22,13 @@ def adb(*args, check=True, timeout=30):
 
 
 def screen():
-    adb('shell', 'uiautomator', 'dump', '/sdcard/shiva-fixture-ui.xml', timeout=20)
-    return ET.fromstring(adb('shell', 'cat', '/sdcard/shiva-fixture-ui.xml'))
+    dump = '/sdcard/shiva-fixture-ui.xml'
+    # UIAutomator can return exit code zero without replacing an earlier dump.
+    adb('shell', 'rm', '-f', dump)
+    result = adb('shell', 'uiautomator', 'dump', dump, timeout=20)
+    if 'ERROR:' in result:
+        raise subprocess.SubprocessError(result)
+    return ET.fromstring(adb('shell', 'cat', dump))
 
 
 def target(tree, names):
@@ -112,10 +117,12 @@ def wait_label(names, *, onboarding=False, press=False, timeout=90):
     launcher_recovered = False
     notification_answered = False
     tree = None
+    last_screen_error = None
     while time.monotonic() < deadline:
         try:
             tree = screen()
-        except (ET.ParseError, subprocess.SubprocessError):
+        except (ET.ParseError, subprocess.SubprocessError) as error:
+            last_screen_error = error
             time.sleep(1)
             continue
         anr = system_anr_title(tree)
@@ -163,6 +170,8 @@ def wait_label(names, *, onboarding=False, press=False, timeout=90):
         # This control only becomes enabled after the HLS player renders a frame.
         if tree is not None:
             print('HLS preview window: ' + ET.tostring(tree, encoding='unicode'), flush=True)
+        if last_screen_error is not None:
+            print('HLS preview window capture error: ' + str(last_screen_error), flush=True)
         try:
             player_log = adb('logcat', '-d', '-t', '3500', 'ExoPlayerImplInternal:E',
                              'MediaCodecVideoRenderer:E', 'MediaCodecAudioRenderer:E', 'MediaCodec:E', '*:S',

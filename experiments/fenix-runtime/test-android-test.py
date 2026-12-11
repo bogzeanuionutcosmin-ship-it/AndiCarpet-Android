@@ -10,6 +10,16 @@ spec.loader.exec_module(module)
 
 
 class UI(unittest.TestCase):
+    def test_failed_window_dump_does_not_read_old_hierarchy(self):
+        with patch.object(module, 'adb', side_effect=('', 'ERROR: could not get idle state.')) as adb:
+            with self.assertRaisesRegex(module.subprocess.SubprocessError, 'could not get idle state'):
+                module.screen()
+        path = '/sdcard/shiva-fixture-ui.xml'
+        self.assertEqual([entry.args for entry in adb.call_args_list], [
+            ('shell', 'rm', '-f', path),
+            ('shell', 'uiautomator', 'dump', path),
+        ])
+
     def test_exact_visible_match(self):
         tree = ET.fromstring('''<hierarchy>
         <node text="Download" enabled="false" bounds="[1,2][3,4]"/>
