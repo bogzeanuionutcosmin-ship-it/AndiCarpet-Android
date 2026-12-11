@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+import runpy
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
@@ -10,6 +11,17 @@ spec.loader.exec_module(module)
 
 
 class UI(unittest.TestCase):
+    def test_production_package_requires_explicit_signed_upgrade_on_emulator(self):
+        env = {'SHIVA_FENIX_PROBE_PACKAGE': 'org.shiva.video', 'ANDROID_SERIAL': 'emulator-5554'}
+        with patch.dict(module.os.environ, env, clear=True):
+            with self.assertRaises(ValueError):
+                runpy.run_path(spec.origin)
+            module.os.environ['SHIVA_FENIX_SIGNED_UPGRADE'] = 'true'
+            self.assertTrue(runpy.run_path(spec.origin)['SIGNED_UPGRADE'])
+            module.os.environ['ANDROID_SERIAL'] = 'physical-device'
+            with self.assertRaises(ValueError):
+                runpy.run_path(spec.origin)
+
     def test_failed_window_dump_does_not_read_old_hierarchy(self):
         with patch.object(module, 'adb', side_effect=('', 'ERROR: could not get idle state.')) as adb:
             with self.assertRaisesRegex(module.subprocess.SubprocessError, 'could not get idle state'):

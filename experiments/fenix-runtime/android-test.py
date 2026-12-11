@@ -11,7 +11,10 @@ import time
 import xml.etree.ElementTree as ET
 
 PACKAGE = os.environ.get('SHIVA_FENIX_PROBE_PACKAGE', 'org.mozilla.firefox')
-if PACKAGE not in ('org.mozilla.firefox', 'org.shiva.video.browserprobe', 'org.shiva.video.browserpreview'):
+SIGNED_UPGRADE = (PACKAGE == 'org.shiva.video'
+                  and os.environ.get('SHIVA_FENIX_SIGNED_UPGRADE') == 'true'
+                  and os.environ.get('ANDROID_SERIAL') == 'emulator-5554')
+if PACKAGE not in ('org.mozilla.firefox', 'org.shiva.video.browserprobe', 'org.shiva.video.browserpreview') and not SIGNED_UPGRADE:
     raise ValueError('Only the specified disposable emulator browser packages are allowed')
 BASE = 'http://127.0.0.1:18080'
 FILE = 'shiva-fenix-fixture-2160.mp4'
@@ -161,7 +164,7 @@ def wait_label(names, *, onboarding=False, press=False, timeout=90):
                 time.sleep(1)
                 continue
             # Some first-run builds discard the initial VIEW intent when onboarding finishes.
-            if target(tree, ('Search or enter address', 'Search or enter URL', 'Search or enter a URL')):
+            if not SIGNED_UPGRADE and target(tree, ('Search or enter address', 'Search or enter URL', 'Search or enter a URL')):
                 navigate('/watch')
                 time.sleep(2)
         time.sleep(1)

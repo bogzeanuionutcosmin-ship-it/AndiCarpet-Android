@@ -2,7 +2,7 @@ name: SHIVA retained native APK emulator retest
 on:
   push:
     branches: [main]
-    paths: ['experiments/fenix-runtime/android-test.py', 'experiments/fenix-runtime/test-android-test.py', '.github/workflows/fenix-runtime-retest.yml']
+    paths: ['experiments/fenix-runtime/android-test.py', 'experiments/fenix-runtime/test-android-test.py', 'experiments/fenix-runtime/run-android.sh', '.github/workflows/fenix-runtime-retest.yml']
   workflow_dispatch:
     inputs:
       preview_run:
@@ -46,7 +46,7 @@ jobs:
             git diff --name-only -z "$build_sha" "$GITHUB_SHA" > "$changed" || return 1
             while IFS= read -r -d '' path; do
               case "$path" in
-                .github/workflows/fenix-runtime-retest.yml|SHIVA.md|docs/SHIVA_ANDROID_WINDOWS_CHECKPOINT_2026-12-09.md|experiments/fenix-runtime/android-test.py|experiments/fenix-runtime/test-android-test.py) ;;
+                .github/workflows/fenix-runtime-retest.yml|SHIVA.md|docs/SHIVA_ANDROID_WINDOWS_CHECKPOINT_2026-12-09.md|experiments/fenix-runtime/android-test.py|experiments/fenix-runtime/test-android-test.py|experiments/fenix-runtime/run-android.sh) ;;
                 *) echo "Refusing stale APK after application or fixture changes: $path"; return 1 ;;
               esac
             done < "$changed"
@@ -56,7 +56,7 @@ jobs:
             # Never defer a changed test or a completed/failed build.
             if [[ "$GITHUB_EVENT_NAME" == push ]] &&
                [[ "$(jq -r '.status' <<< "$run_info")" =~ ^(queued|in_progress|waiting|requested|pending)$ ]] &&
-               git diff --quiet "$build_sha" "$GITHUB_SHA" -- experiments/fenix-runtime/android-test.py experiments/fenix-runtime/test-android-test.py &&
+               git diff --quiet "$build_sha" "$GITHUB_SHA" -- experiments/fenix-runtime/android-test.py experiments/fenix-runtime/test-android-test.py experiments/fenix-runtime/run-android.sh &&
                [[ "$(jq -r '[.jobs[] | select((.name == "prepare-public-source" or .name == "build-emulator-apk") and .status == "completed" and .conclusion != "success")] | length' <<< "$jobs")" == 0 ]]; then
               deferred_run="$candidate"
             fi
