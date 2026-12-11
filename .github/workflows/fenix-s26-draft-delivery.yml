@@ -1,0 +1,55 @@
+name: Deliver SHIVA 1077 to the Galaxy S26 draft
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  deliver:
+    if: github.repository == 'bogzeanuionutcosmin-ship-it/AndiCarpet-Android' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 59596e77a0170f3b852a2ad1bc1e011b97d611fa
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;35.0.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: SHIVA-unsigned-fenix-upgrade-test
+          path: ${{ runner.temp }}/shiva-s26-test
+          run-id: 48777668119
+          github-token: ${{ github.token }}
+      - name: Reproduce and verify the exact signed test APK
+        env:
+          SHIVA_SIGNING_MASTER: ${{ secrets.SHIVA_SIGNING_MASTER }}
+        run: |
+          set -euo pipefail
+          [[ "${#SHIVA_SIGNING_MASTER}" -ge 32 && "$SHIVA_SIGNING_MASTER" != *$'\n'* && "$SHIVA_SIGNING_MASTER" != *$'\r'* ]]
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/shiva-phone-key.XXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -pass env:SHIVA_SIGNING_MASTER \
+            -in signing/shiva-release.p12.enc -out "$key"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias shiva \
+            --ks-pass env:SHIVA_SIGNING_MASTER --key-pass env:SHIVA_SIGNING_MASTER \
+            --out SHIVA-S26-Test-1077.apk "$RUNNER_TEMP/shiva-s26-test/unsigned-aligned.apk"
+          printf '%s  SHIVA-S26-Test-1077.apk\n' 4bdc6dc7cd44194b261c823e74d05f240de1a7a7509b6fe0f9a1f042b2884b4c | sha256sum --strict -c -
+      - name: Attach the APK to the unpublished draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          draft="repos/$GITHUB_REPOSITORY/releases/478153458"
+          gh api "$draft" | jq -e '.draft and .prerelease and .tag_name == "shiva-phone-test-1077"'
+          gh release upload shiva-phone-test-1077 SHIVA-S26-Test-1077.apk --repo "$GITHUB_REPOSITORY"
+          gh api "$draft" | jq -e '.draft and .prerelease and any(.assets[]; .name == "SHIVA-S26-Test-1077.apk" and .digest == "sha256:4bdc6dc7cd44194b261c823e74d05f240de1a7a7509b6fe0f9a1f042b2884b4c")'
