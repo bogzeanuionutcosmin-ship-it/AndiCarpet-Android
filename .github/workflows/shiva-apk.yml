@@ -23,7 +23,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: shiva-main-build
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.validate_fenix_upgrade && !inputs.publish && !inputs.validate_signed && format('shiva-fenix-upgrade-{0}', github.sha) || 'shiva-main-build' }}
   cancel-in-progress: false
 jobs:
   build:
