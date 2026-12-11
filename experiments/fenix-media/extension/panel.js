@@ -85,6 +85,30 @@ function collectShivaManifests(doc, page) {
   return [...found.values()];
 }
 
+// Read-only metadata for the active page. No URL, media bytes or DOM mutation is returned.
+function collectShivaSummary(doc, page) {
+  let base;
+  try { base = new URL(page); } catch { return null; }
+  const fixture = base.origin === 'http://127.0.0.1:18080' &&
+    ['/watch','/second','/selector','/streams-hls'].includes(base.pathname);
+  if ((!fixture && base.protocol !== 'https:') || base.username || base.password ||
+      /(?:^|\.)(?:accounts\.google\.com|login\.microsoftonline\.com|login\.live\.com|appleid\.apple\.com)$/i.test(base.hostname) ||
+      /(?:^|\/)(?:login|log-in|signin|sign-in|oauth2?|authorize|sso|authentication|password|verify|captcha|challenge)(?:[./]|$)/i.test(base.pathname) ||
+      doc.querySelector('input[type="password"],input[autocomplete="one-time-code"],input[autocomplete="current-password"],input[autocomplete="new-password"]')) return null;
+  const direct = collectShivaSources(doc, page);
+  const manifests = collectShivaManifests(doc, page).filter(item => new URL(item.url).origin === base.origin);
+  return {
+    videos: direct.length,
+    highest: direct.reduce((max, items) => items.reduce((best, item) => Math.max(best, item.height), max), 0),
+    streams: manifests.length
+  };
+}
+
+function shivaMediaSummary(expectedPage) {
+  if (window !== window.top || location.href !== expectedPage || document.hidden) return null;
+  return collectShivaSummary(document, expectedPage);
+}
+
 function shivaMediaManifests(expectedPage) {
   if (window !== window.top || location.href !== expectedPage) return [];
   return collectShivaManifests(document, expectedPage);
@@ -254,5 +278,5 @@ function shivaMediaPanel(expectedPage) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { collectShivaSources, collectShivaManifests, findShivaOriginalImage };
+  module.exports = { collectShivaSources, collectShivaManifests, collectShivaSummary, findShivaOriginalImage };
 }

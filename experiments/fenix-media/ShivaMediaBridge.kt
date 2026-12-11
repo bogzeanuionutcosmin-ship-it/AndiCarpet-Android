@@ -12,7 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-/** Explicit browser-menu actions with bounded replies from the packaged extension. */
+/** Explicit media actions and bounded, read-only availability metadata. */
 object ShivaMediaBridge {
     private const val ID = "shiva-media@shiva.invalid"
     private const val CHANNEL = "shiva_media"
@@ -21,6 +21,8 @@ object ShivaMediaBridge {
     private data class Request(val id: String, val connection: Port, val receive: (JSONObject?) -> Unit)
 
     private var pending: Request? = null
+    private var metadataPending: Request? = null
+    data class MediaSummary(val videos: Int, val highest: Int, val streams: Int)
     private var installed = false
 
     fun install(engine: Engine) {
@@ -39,14 +41,17 @@ object ShivaMediaBridge {
 
                 override fun onPortMessage(message: Any, port: Port) {
                     main.post {
-                        val request = pending ?: return@post
+                        if (message !is JSONObject) return@post
+                        val id = message.optString("id")
+                        val metadata = metadataPending?.takeIf { it.id == id }
+                        val request = metadata ?: pending ?: return@post
                         // GeckoWebExtension creates a fresh GeckoPort wrapper for each callback.
                         // The registered extension's current background port is the stable reference.
                         if (mediaExtension !== extension || port.name() != CHANNEL || port.engineSession != null ||
                             extension.getConnectedPort(CHANNEL) !== request.connection ||
-                            message !is JSONObject || message.optString("id") != request.id
+                            message.optString("id") != request.id
                         ) return@post
-                        pending = null
+                        if (metadata != null) metadataPending = null else pending = null
                         request.receive(message)
                     }
                 }
@@ -56,10 +61,18 @@ object ShivaMediaBridge {
 
     private fun discardStaleRequest(extension: WebExtension) {
         if (mediaExtension !== extension) return
-        val request = pending ?: return
-        if (extension.getConnectedPort(CHANNEL) !== request.connection) {
-            pending = null
-            request.receive(null)
+        val connection = extension.getConnectedPort(CHANNEL)
+        pending?.let { request ->
+            if (connection !== request.connection) {
+                pending = null
+                request.receive(null)
+            }
+        }
+        metadataPending?.let { request ->
+            if (connection !== request.connection) {
+                metadataPending = null
+                request.receive(null)
+            }
         }
     }
 
@@ -67,6 +80,45 @@ object ShivaMediaBridge {
         if (url == null || ShivaAppProtection.enabled(context)) return false
         if (url == "http://127.0.0.1:18080/watch" || url == "http://127.0.0.1:18080/second" || url == "http://127.0.0.1:18080/selector") return true
         return BrowserSession.safeUrl(url) && !BrowserAuthentication.sensitive(url)
+    }
+
+    fun summaryEligible(context: Context, page: String): Boolean =
+        eligible(context, page) || (page == "http://127.0.0.1:18080/streams-hls" &&
+            !ShivaAppProtection.enabled(context))
+
+    fun requestSummary(context: Context, page: String, receive: (MediaSummary?) -> Unit) {
+        if (!summaryEligible(context, page)) {
+            receive(null)
+            return
+        }
+        val connection = mediaExtension?.getConnectedPort(CHANNEL)
+        if (connection == null || metadataPending != null || pending != null) {
+            receive(null)
+            return
+        }
+        val request = Request(UUID.randomUUID().toString(), connection) { reply ->
+            val summary = reply?.optJSONObject("summary")
+            val videos = summary?.optInt("videos", -1) ?: -1
+            val highest = summary?.optInt("highest", -1) ?: -1
+            val streams = summary?.optInt("streams", -1) ?: -1
+            val valid = videos in 0..16 && streams in 0..8 &&
+                (highest == 0 || (highest in 144..8640 && videos > 0))
+            receive(if (valid) MediaSummary(videos, highest, streams) else null)
+        }
+        metadataPending = request
+        try {
+            connection.postMessage(JSONObject().put("action", "summary").put("id", request.id).put("page", page))
+        } catch (_: RuntimeException) {
+            metadataPending = null
+            request.receive(null)
+            return
+        }
+        main.postDelayed({
+            if (metadataPending === request) {
+                metadataPending = null
+                request.receive(null)
+            }
+        }, 4_000)
     }
 
     fun request(context: Context, page: String) {

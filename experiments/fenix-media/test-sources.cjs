@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {collectShivaSources, collectShivaManifests, findShivaOriginalImage} = require('./extension/panel.js');
+const {collectShivaSources, collectShivaManifests, collectShivaSummary, findShivaOriginalImage} = require('./extension/panel.js');
 const page = 'https://example.test/video';
 function source(src, height, label='') { return {dataset:{height}, getAttribute:k=>k==='src'?src:k==='label'?label:null}; }
 function video(sources, extra={}) {return {dataset:{},getAttribute:()=>null,hasAttribute:()=>false,querySelectorAll:()=>sources,mediaKeys:null,videoHeight:0,currentSrc:'',...extra};}
@@ -64,4 +64,17 @@ test('prefers a declared original over srcset and avoids ambiguous image matches
     {url:'https://example.test/large.jpg',explicit:false,variant:true});
   images.push(image({'data-original':'/other.jpg'}));
   assert.equal(findShivaOriginalImage({baseURI:page,images},'/visible.jpg'),null);
+});
+
+test('read-only summary keeps only bounded counts and highest known direct quality', () => {
+  const d = doc([
+    video([source('/480.mp4','480'),source('/2160.mp4','2160'),source('/a.m3u8',null),
+      source('https://other.test/x.mpd',null)]),
+    video([source('/unknown.mp4',null)]),
+    video([source('/drm.mp4','8640')], {mediaKeys:{}})
+  ]);
+  assert.deepEqual(collectShivaSummary(d,page), {videos:2,highest:2160,streams:1});
+  assert.equal(collectShivaSummary(d,'https://example.test/login'),null);
+  assert.equal(collectShivaSummary(doc([],true),page),null);
+  assert.deepEqual(collectShivaSummary(doc([]),page),{videos:0,highest:0,streams:0});
 });

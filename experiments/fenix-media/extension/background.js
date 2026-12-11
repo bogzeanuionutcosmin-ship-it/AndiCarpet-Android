@@ -1,10 +1,11 @@
 'use strict';
-// Packaged extension code; no remote code, cookie permission, traffic interception or automatic scans.
+// Packaged extension code; no remote code, cookie permission or traffic interception. Metadata-only checks are bounded by the native UI.
 const channel = browser.runtime.connectNative('shiva_media');
 const programs = {
   manifests: {file: 'panel.js', functionName: 'shivaMediaManifests'},
   'original-image': {file: 'panel.js', functionName: 'shivaMediaOriginalImage'},
   scan: {file: 'panel.js', functionName: 'shivaMediaPanel'},
+  summary: {file: 'panel.js', functionName: 'shivaMediaSummary'},
   'short-link-status': {file: 'smart_link_status.js', functionName: 'shivaShortLinkStatus'}
 };
 const scripts = new Map();
@@ -53,6 +54,12 @@ channel.onMessage.addListener(async request => {
   if (request.action === 'scan') {
     const count = Number.isInteger(value) ? Math.min(256, Math.max(0, value)) : 0;
     channel.postMessage({id: request.id, count});
+  } else if (request.action === 'summary') {
+    const count = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
+    const summary = value && count(value.videos, 16) && count(value.streams, 8) &&
+      count(value.highest, 8640) && (value.highest === 0 || (value.highest >= 144 && value.videos > 0))
+      ? {videos: value.videos, streams: value.streams, highest: value.highest} : null;
+    channel.postMessage({id: request.id, summary});
   } else if (request.action === 'manifests') {
     const sources = Array.isArray(value) ? value.slice(0, 8).filter(item =>
       item && typeof item.url === 'string' && item.url.length <= 16384 &&
