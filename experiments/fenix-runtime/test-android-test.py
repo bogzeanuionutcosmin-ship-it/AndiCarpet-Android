@@ -32,6 +32,15 @@ class UI(unittest.TestCase):
             ('shell', f'uiautomator dump {path} 2>&1'),
         ])
 
+    def test_navigation_logs_intent_status_without_retry(self):
+        with patch.object(module, 'adb', return_value='Status: ok\nWarning: Activity not started, intent delivered to existing task\nTotalTime: 0') as adb:
+            with patch('builtins.print') as report:
+                module.navigate('/watch')
+            adb.assert_called_once_with('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW',
+                                        '-d', module.BASE + '/watch', '-p', module.PACKAGE)
+            self.assertIn('Status: ok', report.call_args.args[0])
+            self.assertIn('intent delivered to existing task', report.call_args.args[0])
+
     def test_exact_visible_match(self):
         tree = ET.fromstring('''<hierarchy>
         <node text="Download" enabled="false" bounds="[1,2][3,4]"/>

@@ -112,7 +112,12 @@ def tap(point):
 
 
 def navigate(path):
-    adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', BASE + path, '-p', PACKAGE)
+    result = adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', BASE + path, '-p', PACKAGE)
+    # Keep Android's intent-delivery status in the disposable fixture log.
+    # No retries or alternate navigation: a wrong page must still fail the test.
+    status = [line.strip() for line in result.splitlines()
+              if line.strip().startswith(('Status:', 'Activity:', 'LaunchState:', 'Warning:', 'Error:', 'TotalTime:', 'WaitTime:'))]
+    print('Fixture navigation ' + path + ': ' + (' | '.join(status) or 'no activity status'), flush=True)
 
 
 def wait_label(names, *, onboarding=False, press=False, timeout=90):
