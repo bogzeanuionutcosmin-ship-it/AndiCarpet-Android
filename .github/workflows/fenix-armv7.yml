@@ -1,0 +1,49 @@
+name: SHIVA native ARMv7 packaging verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: shiva-native-armv7-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  verify-armv7:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reserve space for the pinned Firefox build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/lib/android/sdk/ndk
+          df -h "$RUNNER_TEMP"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/shiva-fenix-preview/.git
+          key: fenix-public-git-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('experiments/fenix-preview/prepare-source.sh') }}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and verify signed non-debug ARMv7 preview
+        timeout-minutes: 65
+        run: bash experiments/fenix-preview/build.sh armeabi-v7a apk
+      - name: Verify native ARM ELF headers
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/shiva-preview-output"
+          sha256sum --strict -c SHA256SUMS
+          for component in libxul.so libshiva_mp3.so; do
+            unzip -p SHIVA-Browser-Preview-armeabi-v7a.apk "lib/armeabi-v7a/$component" > "$RUNNER_TEMP/$component"
+            report="$(LC_ALL=C readelf -h "$RUNNER_TEMP/$component")"
+            grep -E 'Class:[[:space:]]+ELF32$' <<< "$report"
+            grep -E 'Machine:[[:space:]]+ARM$' <<< "$report"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SHIVA-ARMv7-packaging-evidence
+          path: |
+            ${{ runner.temp }}/shiva-preview-output/SHA256SUMS
+            ${{ runner.temp }}/shiva-preview-output/badging.txt
+            ${{ runner.temp }}/shiva-preview-output/signature.txt
+            ${{ runner.temp }}/shiva-preview-output/SOURCE-NOTICE.txt
+          if-no-files-found: error
+          retention-days: 7

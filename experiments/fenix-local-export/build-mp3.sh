@@ -7,6 +7,7 @@ abi="${2:?expected ABI}"
 case "$abi" in
   x86_64) triple=x86_64-linux-android ;;
   arm64-v8a) triple=aarch64-linux-android ;;
+  armeabi-v7a) triple=armv7a-linux-androideabi ;;
   *) echo 'Unsupported ABI'; exit 1 ;;
 esac
 ndk_version=27.2.12479018

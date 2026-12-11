@@ -12,6 +12,7 @@ esac
 case "$abi" in
   x86_64) target=x86_64 ;;
   arm64-v8a) target=aarch64 ;;
+  armeabi-v7a) target=arm-linux-androideabi ;;
   *) echo 'Unsupported ABI'; exit 1 ;;
 esac
 identity_args=()
@@ -45,7 +46,7 @@ git diff --check
 ./mach --no-interactive bootstrap --application-choice=mobile_android_artifact_mode --no-agentic-tools
 # Mozilla's artifact-mode target switches the native engine ABI.
 test -f mozconfig
-if [[ "$target" == aarch64 ]]; then printf '\nac_add_options --target=aarch64\n' >> mozconfig; fi
+if [[ "$target" != x86_64 ]]; then printf '\nac_add_options --target=%s\n' "$target" >> mozconfig; fi
 export ANDROID_HOME="$HOME/.mozbuild/android-sdk-linux"
 java_bin="$(find "$HOME/.mozbuild/jdk" -type f -path '*/bin/javac' -print -quit)"
 test -n "$java_bin"
