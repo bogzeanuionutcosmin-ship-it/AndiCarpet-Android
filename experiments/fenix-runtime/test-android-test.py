@@ -29,7 +29,7 @@ class UI(unittest.TestCase):
         path = '/sdcard/shiva-fixture-ui.xml'
         self.assertEqual([entry.args for entry in adb.call_args_list], [
             ('shell', 'rm', '-f', path),
-            ('shell', 'uiautomator', 'dump', path),
+            ('shell', f'uiautomator dump {path} 2>&1'),
         ])
 
     def test_exact_visible_match(self):

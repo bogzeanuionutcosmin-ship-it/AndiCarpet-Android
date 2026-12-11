@@ -223,6 +223,10 @@ def gecko_source(name, source):
             source = replace(source, f'import {line};\n', '')
         source = between(source, '            DataSource.Factory http;', '            player=new ExoPlayer.Builder(a)',
                          '            DataSource.Factory http=()->new ShivaGeckoMediaSource(referer);\n')
+        source = replace(source, 'playerView.setUseController(true);',
+                         'playerView.setUseController(true);playerView.setControllerAutoShow(false);')
+        source = replace(source, 'Apasă Play pentru a verifica redarea (fără sunet).',
+                         'Atinge videoclipul pentru comenzile de redare (fără sunet).')
         source = replace(source, '    private boolean closed,frame,thumbnail,failed;',
                          '    private boolean closed,frame,thumbnail,failed;\n    Runnable onClose;')
         source = replace(source, 'dialog.setOnDismissListener(d->release());dialog.show();',

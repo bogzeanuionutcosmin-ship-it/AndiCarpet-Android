@@ -115,6 +115,9 @@ def java_source(name, source):
         source = replace(source, 'if(loading||closed)return;', 'if(loading||closed||!ShivaAppProtection.authorized(this))return;')
         source = protect_dialogs(source)
     elif name == "LocalPlayerActivity":
+        source = replace(source, 'surface.addView(view,new FrameLayout.LayoutParams(-1,-1));',
+                         'surface.addView(view,new FrameLayout.LayoutParams(-1,-1));\n'
+                         '        if(video())view.setControllerAutoShow(false);')
         source = replace(source, IMPORT_R, IMPORT_R + '\nimport org.mozilla.fenix.R;\n')
         source = replace(source, 'R.layout.shiva_player', 'R.layout.shiva_local_player')
         source = replace(source, PLAYER_CREATE, PLAYER_CREATE_NEW)

@@ -28,7 +28,7 @@ def screen():
     dump = '/sdcard/shiva-fixture-ui.xml'
     # UIAutomator can return exit code zero without replacing an earlier dump.
     adb('shell', 'rm', '-f', dump)
-    result = adb('shell', 'uiautomator', 'dump', dump, timeout=20)
+    result = adb('shell', f'uiautomator dump {dump} 2>&1', timeout=20)
     if 'ERROR:' in result:
         raise subprocess.SubprocessError(result)
     return ET.fromstring(adb('shell', 'cat', dump))
