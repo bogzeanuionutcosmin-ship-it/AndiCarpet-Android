@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 if (os.environ.get('GITHUB_ACTIONS') != 'true' or
         os.environ.get('ANDROID_SERIAL') != 'emulator-5554' or
@@ -56,15 +57,41 @@ def menu_item(*names):
     runtime.scroll_to_label(names, in_browser_menu=True, timeout=45)
 
 
+def assert_bookmarked_page():
+    # The menu label is generated from the existing bookmark state. Do not enter
+    # the editor: its navigation stack is unrelated to upgrade persistence.
+    runtime.wait_label(MENU, press=True, timeout=40)
+    search = runtime.ScrollSearch()
+    deadline = time.monotonic() + 40
+    opened = False
+    while time.monotonic() < deadline:
+        tree = runtime.browser_menu(runtime.screen())
+        if tree is None:
+            if opened:
+                raise AssertionError('Bookmark verification menu closed unexpectedly')
+            time.sleep(.5)
+            continue
+        opened = True
+        if runtime.target(tree, ('Edit bookmark',)):
+            runtime.adb('shell', 'input', 'keyevent', '4')
+            runtime.wait_label((PAGES[1][1],), timeout=30)
+            assert runtime.browser_menu(runtime.screen()) is None, 'Back did not close bookmark verification menu'
+            return
+        if runtime.target(tree, ('Bookmark page',)):
+            raise AssertionError('Expected existing bookmark, but page is not bookmarked')
+        gesture = search.step(tree)
+        if gesture:
+            runtime.swipe(gesture)
+        time.sleep(.5)
+    raise AssertionError('Existing bookmark action not visible')
+
+
 def verify_profile(expected_count):
     assert counter() == expected_count, 'Native regular tab count changed'
     select_tab(0)
     select_tab(1)
-    # Checking the bookmark on the actual restored page does not create one.
-    menu_item('Edit bookmark')
-    runtime.wait_label(('Edit bookmark',), timeout=30)
-    runtime.adb('shell', 'input', 'keyevent', '4')
-    runtime.wait_label((PAGES[1][1],), timeout=30)
+    # The two original tabs must be selectable and the second must already be bookmarked.
+    assert_bookmarked_page()
     menu_item('AdBlock SHIVA')
     runtime.wait_label(('Pornește AdBlock',), timeout=20)
     runtime.wait_label(('Închide',), press=True, timeout=20)
@@ -119,4 +146,11 @@ def verify(state):
 if __name__ == '__main__':
     if len(sys.argv) != 3 or sys.argv[1] not in ('seed', 'verify'):
         raise ValueError('Expected seed or verify and a local state file')
-    (seed if sys.argv[1] == 'seed' else verify)(Path(sys.argv[2]))
+    try:
+        (seed if sys.argv[1] == 'seed' else verify)(Path(sys.argv[2]))
+    except Exception:
+        try:
+            print('Disposable fixture UI at failure: ' + ET.tostring(runtime.screen(), encoding='unicode'), flush=True)
+        except Exception as error:
+            print('Could not capture fixture UI: ' + str(error), flush=True)
+        raise
