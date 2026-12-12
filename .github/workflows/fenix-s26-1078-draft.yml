@@ -1,0 +1,174 @@
+name: Prepare verified SHIVA 1078 Galaxy S26 draft
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/fenix-s26-1078-draft.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: shiva-phone-test-1078
+  cancel-in-progress: false
+env:
+  SHIVA_PHONE_SOURCE: 303ebddd58ae398a41c18a96bc90436c65e6f31a
+  SHIVA_PHONE_VERSION: '1078'
+
+jobs:
+  assemble:
+    if: github.repository == 'bogzeanuionutcosmin-ship-it/AndiCarpet-Android' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      unsigned_sha256: ${{ steps.checksum.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 303ebddd58ae398a41c18a96bc90436c65e6f31a
+          persist-credentials: false
+      - name: Require exact green preview, ARM64 and native reupgrade evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SHIVA_PHONE_SOURCE"
+          verify_run() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1" |
+              jq -e --arg sha "$SHIVA_PHONE_SOURCE" --arg repo "$GITHUB_REPOSITORY" --arg path "$2" \
+                '.head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo and .path == $path and .status == "completed" and .conclusion == "success"' >/dev/null
+          }
+          verify_run 48927713740 .github/workflows/fenix-preview.yml
+          verify_run 48930294478 .github/workflows/fenix-arm64.yml
+          verify_run 48927713761 .github/workflows/fenix-native-reupgrade.yml
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48927713740/jobs?per_page=100" |
+            jq -e 'any(.jobs[]; .name == "build-emulator-apk" and .conclusion == "success") and any(.jobs[]; .name == "lint-release" and .conclusion == "success" and any(.steps[]; .name == "Run upstream Fenix release lint" and .conclusion == "success")) and any(.jobs[]; .name == "emulator" and .conclusion == "success" and any(.steps[]; .name == "Verify native and simulated external-provider sign-in on non-debug preview" and .conclusion == "success"))' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48930294478/jobs?per_page=100" |
+            jq -e 'any(.jobs[]; .name == "verify-arm64" and .conclusion == "success" and any(.steps[]; .name == "Verify native ARM64 ELF headers and retain packaging evidence" and .conclusion == "success"))' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48927713761/jobs?per_page=100" |
+            jq -e 'any(.jobs[]; .name == "emulator" and .conclusion == "success" and any(.steps[]; .name == "Verify native profile persists across an in-place 1077 source upgrade" and .conclusion == "success"))' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/releases/478153458" |
+            jq -e '.draft and .prerelease and .tag_name == "shiva-phone-test-1077" and any(.assets[]; .id == 865333141 and .name == "SHIVA-S26-Test-1077.apk" and .digest == "sha256:4bdc6dc7cd44194b261c823e74d05f240de1a7a7509b6fe0f9a1f042b2884b4c")' >/dev/null
+      - name: Reserve space for the pinned Firefox build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/lib/android/sdk/ndk
+          df -h "$RUNNER_TEMP"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/shiva-fenix-preview/.git
+          key: fenix-public-git-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('experiments/fenix-preview/prepare-source.sh') }}
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-cleanup: never
+      - name: Assemble production-identity ARM64 test APK without signing
+        timeout-minutes: 65
+        run: |
+          export SHIVA_FENIX_UPGRADE_VERSION="$SHIVA_PHONE_VERSION"
+          bash experiments/fenix-preview/build.sh arm64-v8a apk
+      - name: Record unsigned checksum
+        id: checksum
+        run: |
+          set -euo pipefail
+          hash="$(sha256sum "$RUNNER_TEMP/shiva-fenix-upgrade/unsigned-aligned.apk")"
+          printf 'sha256=%s\n' "${hash%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SHIVA-unsigned-1078-arm64-test
+          path: ${{ runner.temp }}/shiva-fenix-upgrade/unsigned-aligned.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  deliver:
+    needs: assemble
+    if: github.repository == 'bogzeanuionutcosmin-ship-it/AndiCarpet-Android' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 303ebddd58ae398a41c18a96bc90436c65e6f31a
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: SHIVA-unsigned-1078-arm64-test
+          path: ${{ runner.temp }}/shiva-1078
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;35.0.0'
+      - name: Verify the unsigned APK from the pinned build
+        env:
+          EXPECTED_SHA256: ${{ needs.assemble.outputs.unsigned_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          cd "$RUNNER_TEMP/shiva-1078"
+          printf '%s  unsigned-aligned.apk\n' "$EXPECTED_SHA256" | sha256sum --strict -c -
+      - name: Sign the test candidate with the existing Android release identity
+        env:
+          SHIVA_SIGNING_MASTER: ${{ secrets.SHIVA_SIGNING_MASTER }}
+        run: |
+          set -euo pipefail
+          [[ "${#SHIVA_SIGNING_MASTER}" -ge 32 && "$SHIVA_SIGNING_MASTER" != *$'\n'* && "$SHIVA_SIGNING_MASTER" != *$'\r'* ]]
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/shiva-upgrade-key.XXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -pass env:SHIVA_SIGNING_MASTER \
+            -in signing/shiva-release.p12.enc -out "$key"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias shiva \
+            --ks-pass env:SHIVA_SIGNING_MASTER --key-pass env:SHIVA_SIGNING_MASTER \
+            --out SHIVA-S26-Test-1078.apk "$RUNNER_TEMP/shiva-1078/unsigned-aligned.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 SHIVA-S26-Test-1078.apk
+      - name: Verify production identity, version, certificate and ARM64
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=SHIVA-S26-Test-1078.apk
+          bash tools/verify-shiva-release.sh "$apk" "$SHIVA_PHONE_VERSION" "$RUNNER_TEMP/previous-shiva.apk" arm64-upgrade-test
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/1078-badging.txt"
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/1078-manifest.txt"
+          python3 experiments/fenix-preview/verify-apk.py "$apk" "$RUNNER_TEMP/1078-badging.txt" "$RUNNER_TEMP/1078-manifest.txt" arm64-v8a "$SHIVA_PHONE_VERSION"
+          # Compare the exact previous phone APK, not only the public legacy release.
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/865333141" > "$RUNNER_TEMP/phone-1077.apk"
+          printf '%s  %s\n' 4bdc6dc7cd44194b261c823e74d05f240de1a7a7509b6fe0f9a1f042b2884b4c "$RUNNER_TEMP/phone-1077.apk" | sha256sum --strict -c -
+          "$tools/aapt" dump badging "$RUNNER_TEMP/phone-1077.apk" | grep -F "package: name='org.shiva.video' versionCode='1077' "
+          signer() {
+            "$tools/apksigner" verify --verbose --print-certs "$1" | sed -nE 's/^Signer #[[:digit:]]+ certificate SHA-256 digest: ([[:xdigit:]]{64})$/\1/p'
+          }
+          old="$(signer "$RUNNER_TEMP/phone-1077.apk")"
+          test -n "$old"
+          test "$old" = "$(signer "$apk")"
+          test "$SHIVA_PHONE_VERSION" -gt 1077
+          sha256sum --strict -c SHA256SUMS
+      - name: Create a separate unpublished draft, never alter the stable feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=shiva-phone-test-1078
+          apk=SHIVA-S26-Test-1078.apk
+          digest="sha256:$(sha256sum "$apk" | awk '{print $1}')"
+          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          existing="$(jq -esc --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]' <<< "$releases")"
+          # Never overwrite an existing asset or convert a draft into a published release.
+          if [[ "$(jq length <<< "$existing")" == 0 ]]; then
+            gh release create "$tag" "$apk" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+              --target "$SHIVA_PHONE_SOURCE" --draft --prerelease --latest=false \
+              --title 'SHIVA 1078 · Galaxy S26 test' \
+              --notes 'ARM64 private test of the restored SHIVA toolbar, declared-media indicator and download entry. Install over 1077 without clearing data. The x86_64 synthetic native-profile upgrade passed; physical-device acceptance and broader media compatibility are not yet established. Not a stable release.'
+          else
+            jq -e --arg digest "$digest" --arg apk "$apk" --arg source "$SHIVA_PHONE_SOURCE" \
+              'length == 1 and .[0].draft and .[0].prerelease and .[0].target_commitish == $source and any(.[0].assets[]; .name == $apk and .digest == $digest)' <<< "$existing" >/dev/null
+          fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -esc --arg tag "$tag" --arg digest "$digest" --arg apk "$apk" --arg source "$SHIVA_PHONE_SOURCE" \
+              '[.[][] | select(.tag_name == $tag)] | if length == 1 and .[0].draft and .[0].prerelease and .[0].target_commitish == $source and any(.[0].assets[]; .name == $apk and .digest == $digest) then .[0] | {id, html_url, tag_name, draft, prerelease, assets: [.assets[] | {name, digest}]} else error("Expected one verified unpublished phone draft") end'
