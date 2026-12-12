@@ -54,6 +54,9 @@ class PatchTest(unittest.TestCase):
             self.assertIn('message.optLong("revision", -1L) == sent.revision', filters)
             self.assertIn('message.optBoolean("rulesReady", false)', filters)
             self.assertIn('confirmed.value = null', filters)
+            self.assertIn('destination in allowed || source in allowed', filters)
+            self.assertIn('if (direct || subframe || !enabled(context)', filters)
+            self.assertIn('lastUri, isDirectNavigation, isSubframeRequest, isPrivateForSession(engineSession)', interceptor)
             bridge = (main/'java/org/shiva/video/ShivaMediaBridge.kt').read_text()
             # GeckoPort wrappers are recreated for every callback; never compare them directly.
             self.assertIn('extension.getConnectedPort(CHANNEL) !== request.connection', bridge)

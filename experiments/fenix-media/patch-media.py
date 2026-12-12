@@ -15,7 +15,9 @@ LOAD = '        interceptErrorPageAction(uri)?.let {'
 LOAD_NEW = '''        org.shiva.video.ShivaSmartLinkNavigation.intercept(
             engineSession, uri, isRedirect, isDirectNavigation, isSubframeRequest,
         )?.let { return it }
-        if (org.shiva.video.ShivaBrowserFilters.blocksNavigation(context, uri, isDirectNavigation, isSubframeRequest)) {
+        if (org.shiva.video.ShivaBrowserFilters.blocksNavigation(
+                context, uri, lastUri, isDirectNavigation, isSubframeRequest, isPrivateForSession(engineSession),
+            )) {
             return RequestInterceptor.InterceptionResponse.Deny
         }
         if (!isSubframeRequest && !isPrivateForSession(engineSession)) {

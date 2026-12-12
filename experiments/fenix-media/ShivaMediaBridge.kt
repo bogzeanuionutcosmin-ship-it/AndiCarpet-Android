@@ -22,7 +22,7 @@ object ShivaMediaBridge {
 
     private var pending: Request? = null
     private var metadataPending: Request? = null
-    data class MediaSummary(val videos: Int, val highest: Int, val streams: Int)
+    data class MediaSummary(val players: Int, val videos: Int, val highest: Int, val streams: Int)
     private var installed = false
 
     fun install(engine: Engine) {
@@ -98,12 +98,13 @@ object ShivaMediaBridge {
         }
         val request = Request(UUID.randomUUID().toString(), connection) { reply ->
             val summary = reply?.optJSONObject("summary")
+            val players = summary?.optInt("players", -1) ?: -1
             val videos = summary?.optInt("videos", -1) ?: -1
             val highest = summary?.optInt("highest", -1) ?: -1
             val streams = summary?.optInt("streams", -1) ?: -1
-            val valid = videos in 0..16 && streams in 0..8 &&
-                (highest == 0 || (highest in 144..8640 && videos > 0))
-            receive(if (valid) MediaSummary(videos, highest, streams) else null)
+            val valid = players in 0..16 && videos in 0..players && streams in 0..8 &&
+                (streams == 0 || players > 0) && (highest == 0 || (highest in 144..8640 && videos > 0))
+            receive(if (valid) MediaSummary(players, videos, highest, streams) else null)
         }
         metadataPending = request
         try {
@@ -126,7 +127,7 @@ object ShivaMediaBridge {
         send("scan", page) { response ->
             val count = response?.optInt("count", 0) ?: 0
             if (response == null) toast(context, "Selectorul video nu este disponibil.")
-            else if (count == 0) toast(context, "Nu am găsit fișiere video directe declarate pe această pagină.")
+            else if (count == 0) toast(context, "Nu există o sursă video directă compatibilă detectată. Verifică și Fluxuri video SHIVA.")
         }
     }
 

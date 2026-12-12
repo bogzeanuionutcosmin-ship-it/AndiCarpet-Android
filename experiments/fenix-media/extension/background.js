@@ -56,9 +56,11 @@ channel.onMessage.addListener(async request => {
     channel.postMessage({id: request.id, count});
   } else if (request.action === 'summary') {
     const count = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
-    const summary = value && count(value.videos, 16) && count(value.streams, 8) &&
+    const summary = value && count(value.players, 16) && count(value.videos, 16) &&
+      value.videos <= value.players && count(value.streams, 8) &&
+      (value.streams === 0 || value.players > 0) &&
       count(value.highest, 8640) && (value.highest === 0 || (value.highest >= 144 && value.videos > 0))
-      ? {videos: value.videos, streams: value.streams, highest: value.highest} : null;
+      ? {players: value.players, videos: value.videos, streams: value.streams, highest: value.highest} : null;
     channel.postMessage({id: request.id, summary});
   } else if (request.action === 'manifests') {
     const sources = Array.isArray(value) ? value.slice(0, 8).filter(item =>

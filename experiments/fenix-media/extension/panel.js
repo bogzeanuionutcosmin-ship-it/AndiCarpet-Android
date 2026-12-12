@@ -96,8 +96,11 @@ function collectShivaSummary(doc, page) {
       /(?:^|\/)(?:login|log-in|signin|sign-in|oauth2?|authorize|sso|authentication|password|verify|captcha|challenge)(?:[./]|$)/i.test(base.pathname) ||
       doc.querySelector('input[type="password"],input[autocomplete="one-time-code"],input[autocomplete="current-password"],input[autocomplete="new-password"]')) return null;
   const direct = collectShivaSources(doc, page);
-  const manifests = collectShivaManifests(doc, page).filter(item => new URL(item.url).origin === base.origin);
+  const manifests = collectShivaManifests(doc, page);
+  const players = Array.from(doc.querySelectorAll('video')).slice(0, 16)
+    .filter(video => !video.mediaKeys && !video.hasAttribute('data-drm') && !shivaAdMarked(video)).length;
   return {
+    players,
     videos: direct.length,
     highest: direct.reduce((max, items) => items.reduce((best, item) => Math.max(best, item.height), max), 0),
     streams: manifests.length

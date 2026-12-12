@@ -117,8 +117,22 @@ object ShivaBrowserFilters {
         publish(context)
     }
 
-    fun blocksNavigation(context: Context, url: String, direct: Boolean, subframe: Boolean): Boolean {
-        return !direct && !subframe && enabled(context) && AdBlockRules.blocksNavigation(host(url))
+    fun blocksNavigation(
+        context: Context, url: String, lastUri: String?, direct: Boolean, subframe: Boolean, privateMode: Boolean,
+    ): Boolean {
+        if (direct || subframe || !enabled(context) || !BrowserSession.safeUrl(url)) return false
+        val destination = host(url) ?: return false
+        val source = lastUri?.let(::host)
+        // Keep intentional top-level visits and same-host browsing intact. Use exact
+        // per-site exceptions only in regular tabs; never retain private URLs.
+        if (destination == source) return false
+        if (!privateMode) {
+            val allowed = exceptions(context)
+            if (destination in allowed || source in allowed) return false
+        }
+        // Only known advertising destinations: do not block arbitrary OAuth,
+        // checkout, user links or redirects just because their host differs.
+        return AdBlockRules.blocksNavigation(destination)
     }
 
     fun rememberDesktop(context: Context, session: EngineSession?, url: String, desktop: Boolean) {

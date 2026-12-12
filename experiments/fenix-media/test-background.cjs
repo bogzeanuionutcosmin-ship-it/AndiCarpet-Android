@@ -54,13 +54,13 @@ test('shortener status requires the matching regular tab and returns only bounde
 test('availability replies cannot return source URLs, private results or out-of-range values', async () => {
   const replies=[], executions=[];
   let listener, active={id:6,url:'https://example.test/video',incognito:false};
-  let value={videos:1,highest:2160,streams:2,url:'https://example.test/private.mp4'};
+  let value={players:1,videos:1,highest:2160,streams:2,url:'https://example.test/private.mp4'};
   const port={onMessage:{addListener:fn=>listener=fn},postMessage:v=>replies.push(JSON.parse(JSON.stringify(v)))};
   vm.runInNewContext(source,{fetch:async()=>({ok:true,text:async()=>''}),browser:{runtime:{connectNative:()=>port,getURL:p=>p},tabs:{query:async()=>[active],executeScript:async(id,options)=>{executions.push({id,options});return [value];}}}});
   const request={action:'summary',id:'summary',page:active.url};
   await listener(request);
-  assert.deepEqual(replies[0],{id:'summary',summary:{videos:1,highest:2160,streams:2}});
-  value={videos:999,highest:2160,streams:2};
+  assert.deepEqual(replies[0],{id:'summary',summary:{players:1,videos:1,highest:2160,streams:2}});
+  value={players:1,videos:999,highest:2160,streams:2};
   await listener({...request,id:'invalid'});
   active={...active,incognito:true};
   await listener({...request,id:'private'});
