@@ -240,12 +240,23 @@ def replace(text, old, new):
     return text.replace(old, new, 1)
 
 
+WINDOW_INTERCEPTOR_PATH = "mobile/android/android-components/components/concept/engine/src/main/java/mozilla/components/concept/engine/request/RequestInterceptor.kt"
+WINDOW_GECKO_PATH = "mobile/android/android-components/components/browser/engine-gecko/src/main/java/mozilla/components/browser/engine/gecko/GeckoEngineSession.kt"
+WINDOW_HOOK = "    fun interceptsAppInitiatedRequests() = false"
+WINDOW_HOOK_NEW = "    fun interceptsAppInitiatedRequests() = false\n\n    /**\n     * Return true to reject a web-content window request before creating a session.\n     *\n     * @param engineSession The opener session.\n     * @param uri The informational destination, possibly empty.\n     * @param lastUri The opener's current URL, if known.\n     */\n    fun shouldBlockNewWindow(engineSession: EngineSession, uri: String, lastUri: String?): Boolean = false"
+WINDOW_NATIVE = "            override fun onNewSession(\n                session: GeckoSession,\n                uri: String,\n            ): GeckoResult<GeckoSession> {\n                val newEngineSession ="
+WINDOW_NATIVE_NEW = "            override fun onNewSession(\n                session: GeckoSession,\n                uri: String,\n            ): GeckoResult<GeckoSession>? {\n                if (settings.requestInterceptor?.shouldBlockNewWindow(this@GeckoEngineSession, uri, currentUrl) == true) {\n                    return null\n                }\n                val newEngineSession ="
+WINDOW_APP = "    override fun onErrorRequest(\n"
+WINDOW_APP_NEW = "    override fun shouldBlockNewWindow(engineSession: EngineSession, uri: String, lastUri: String?): Boolean =\n        org.shiva.video.ShivaBrowserFilters.blocksNavigation(\n            context, uri, lastUri, direct = false, subframe = false,\n            privateMode = isPrivateForSession(engineSession),\n        )\n\n    override fun onErrorRequest(\n"
+
 def patch(root, production=False):
     app = root / 'mobile/android/fenix/app/src/main'
     java = app / 'java'
     fenix = java / 'org/mozilla/fenix'
     application = fenix / 'FenixApplication.kt'
     interceptor = fenix / 'AppRequestInterceptor.kt'
+    window_interceptor = root / WINDOW_INTERCEPTOR_PATH
+    window_gecko = root / WINDOW_GECKO_PATH
     menu = fenix / 'components/menu/compose/MainMenu.kt'
     dialog = fenix / 'components/menu/MenuDialogFragment.kt'
     sheet = fenix / 'components/menu/compose/MenuDialogBottomSheet.kt'
@@ -266,7 +277,9 @@ def patch(root, production=False):
     sheet_text = replace(sheet_text, SHEET_PARAM, '    allowSheetDrag: Boolean = true,\n' + SHEET_PARAM)
     sheet_text = replace(sheet_text, SHEET_MODIFIER, SHEET_MODIFIER_NEW)
     updates = [(application, replace(application.read_text(), APP, APP_NEW)),
-               (interceptor, replace(replace(interceptor.read_text(), LOAD, LOAD_NEW), ERROR, ERROR_NEW)),
+               (interceptor, replace(replace(replace(interceptor.read_text(), LOAD, LOAD_NEW), ERROR, ERROR_NEW), WINDOW_APP, WINDOW_APP_NEW)),
+               (window_interceptor, replace(window_interceptor.read_text(), WINDOW_HOOK, WINDOW_HOOK_NEW)),
+               (window_gecko, replace(window_gecko.read_text(), WINDOW_NATIVE, WINDOW_NATIVE_NEW)),
                (menu, replace(replace(replace(menu.read_text(), PARAM, PARAM_NEW), MENU, MENU_NEW), FRAME, FRAME_NEW)),
                (toolbar, replace(toolbar.read_text(), ROUTE, ROUTE_NEW)),
                (dialog, dialog_text),

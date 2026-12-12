@@ -9,7 +9,11 @@ class PatchTest(unittest.TestCase):
         fenix=root/'mobile/android/fenix/app/src/main/java/org/mozilla/fenix'
         (fenix/'components/menu/compose').mkdir(parents=True)
         (fenix/'FenixApplication.kt').write_text(m.APP)
-        (fenix/'AppRequestInterceptor.kt').write_text(m.LOAD+'\n'+m.ERROR)
+        (fenix/'AppRequestInterceptor.kt').write_text(m.LOAD+'\n'+m.ERROR+'\n'+m.WINDOW_APP)
+        for path, anchor in ((m.WINDOW_INTERCEPTOR_PATH, m.WINDOW_HOOK), (m.WINDOW_GECKO_PATH, m.WINDOW_NATIVE)):
+            file = root/path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(anchor)
         (fenix/'components/toolbar').mkdir()
         (fenix/'components/toolbar/BrowserToolbarMiddleware.kt').write_text(m.ROUTE)
         (fenix/'components/menu/compose/MainMenu.kt').write_text(m.PARAM+'\n'+m.MENU+'\n'+m.FRAME)
@@ -24,6 +28,10 @@ class PatchTest(unittest.TestCase):
             interceptor = (fenix/'AppRequestInterceptor.kt').read_text()
             self.assertIn(m.LOAD_NEW, interceptor)
             self.assertIn(m.ERROR_NEW, interceptor)
+            self.assertIn(m.WINDOW_APP_NEW, interceptor)
+            self.assertIn(m.WINDOW_HOOK_NEW, (root/m.WINDOW_INTERCEPTOR_PATH).read_text())
+            self.assertIn(m.WINDOW_NATIVE_NEW, (root/m.WINDOW_GECKO_PATH).read_text())
+            self.assertIn('return null\n                }\n                val newEngineSession', (root/m.WINDOW_GECKO_PATH).read_text())
             dialog = (fenix/'components/menu/MenuDialogFragment.kt').read_text()
             sheet = (fenix/'components/menu/compose/MenuDialogBottomSheet.kt').read_text()
             toolbar = (fenix/'components/toolbar/BrowserToolbarMiddleware.kt').read_text()
