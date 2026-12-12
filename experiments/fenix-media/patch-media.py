@@ -3,6 +3,7 @@
 from pathlib import Path
 import argparse
 import json
+import re
 import subprocess
 
 REVISION = '33d569888c777e03a147c8318550602589eca55d'
@@ -258,6 +259,17 @@ WINDOW_NATIVE_NEW = "            override fun onNewSession(\n                ses
 WINDOW_APP = "    override fun onErrorRequest(\n"
 WINDOW_APP_NEW = "    override fun shouldBlockNewWindow(engineSession: EngineSession, uri: String, lastUri: String?): Boolean =\n        org.shiva.video.ShivaBrowserFilters.blocksNavigation(\n            context, uri, lastUri, direct = false, subframe = false,\n            privateMode = isPrivateForSession(engineSession),\n        )\n\n    override fun onErrorRequest(\n"
 
+def curated_filter_hosts(source):
+    """Reuse the existing Java static hostname fallback."""
+    match = re.search(r'private static final String\[\] HOSTS\s*=\s*\{([^}]+)\};', source)
+    if match is None:
+        raise ValueError('Missing curated Java host list')
+    hosts = re.findall(r'"([a-z0-9][a-z0-9.-]*\.[a-z0-9-]+)"', match.group(1))
+    if not hosts or re.sub(r'"[a-z0-9][a-z0-9.-]*\.[a-z0-9-]+"|[,\s]', '', match.group(1)):
+        raise ValueError('Unexpected curated Java host declaration')
+    return ('# Generated from AdBlockRules.HOSTS\n' + '\n'.join(sorted(set(hosts))) + '\n').encode('ascii')
+
+
 def patch(root, production=False):
     app = root / 'mobile/android/fenix/app/src/main'
     java = app / 'java'
@@ -304,8 +316,10 @@ def patch(root, production=False):
     copies += [(p, app / 'assets/shiva-media' / p.name) for p in (LOCAL / 'extension').iterdir() if p.is_file()]
     copies += [(p, app / 'assets/shiva-filters' / p.name) for p in (LOCAL / 'filters').iterdir() if p.is_file()]
     ids = app / 'res/values/shiva_browser_menu_ids.xml'
-    if ids.exists() or any(dst.exists() for _,dst in copies): raise ValueError('Media integration already exists')
+    curated = app / 'assets/shiva-filters/curated_hosts.txt'
+    if ids.exists() or curated.exists() or any(dst.exists() for _,dst in copies): raise ValueError('Media integration already exists')
     contents = [(dst, src.read_bytes()) for src,dst in copies]
+    contents.append((curated, curated_filter_hosts((legacy / 'java/org/shiva/video/AdBlockRules.java').read_text())))
     if production:
         manifest_path = app / 'assets/shiva-media/manifest.json'
         for i, (dst, data) in enumerate(contents):

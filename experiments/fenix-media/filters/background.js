@@ -28,31 +28,46 @@ function filterRequest(details, rules, config, pageHosts) {
     return false;
   }
   if (!config.enabled) return false;
-  const top = pageHosts.get(details.tabId) || host(details.documentUrl);
+  // An unobserved embedded frame is not proof of the restored tab's top-level site.
+  const topDocument = details.tabId >= 0 && (details.frameId === 0 ||
+    (details.type === 'sub_frame' && details.parentFrameId === 0));
+  const top = pageHosts.get(details.tabId) || (topDocument ? host(details.documentUrl) : '');
   if (!top && config.exceptions.size) return false;
   return !config.exceptions.has(top) && containsHost(rules, host(details.url));
 }
 
-function filterAcknowledgment(revision, rules) {
-  return {revision, rulesReady: rules.size > 0};
+function filterAcknowledgment(revision, rules, complete = true) {
+  return {revision, rulesReady: complete && rules.size > 0};
+}
+
+function combineRules(...lists) {
+  return new Set(lists.flatMap(list => [...list]));
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {parseHosts, filterRequest, filterAcknowledgment};
+  module.exports = {parseHosts, filterRequest, filterAcknowledgment, combineRules};
 } else {
   const policy = {enabled: false, exceptions: new Set()};
   const pageHosts = new Map();
   let rules = new Set();
-  const loaded = fetch(browser.runtime.getURL('ad_hosts.txt')).then(async response => {
-    if (response.ok) rules = parseHosts(await response.text());
-  }).catch(() => {});
+  async function loadRules(name) {
+    try {
+      const response = await fetch(browser.runtime.getURL(name));
+      return response.ok ? parseHosts(await response.text()) : new Set();
+    } catch { return new Set(); }
+  }
+  const loaded = Promise.all([loadRules('ad_hosts.txt'), loadRules('curated_hosts.txt')])
+    .then(lists => {
+      rules = combineRules(...lists);
+      return lists.every(list => list.size > 0);
+    });
   const port = browser.runtime.connectNative('shiva_filters');
   port.onMessage.addListener(async config => {
     if (!config || !Number.isSafeInteger(config.revision)) return;
     policy.enabled = config.enabled === true;
     policy.exceptions = new Set(Array.isArray(config.exceptions) ? config.exceptions : []);
-    await loaded;
-    port.postMessage(filterAcknowledgment(config.revision, rules));
+    const complete = await loaded;
+    port.postMessage(filterAcknowledgment(config.revision, rules, complete));
   });
   browser.tabs.onRemoved.addListener(tabId => pageHosts.delete(tabId));
   browser.webRequest.onBeforeRequest.addListener(

@@ -89,10 +89,20 @@ def assert_bookmarked_page():
     raise AssertionError('Existing bookmark action not visible')
 
 
+def assert_persistent_session():
+    runtime.wait_label(('Upgrade fixture session active',), timeout=30)
+    current = runtime.screen()
+    expected = 2 if runtime.target(current, ('Upgrade fixture session check 1',)) else 1
+    runtime.wait_label(('Verify persisted session',), press=True, timeout=30)
+    runtime.wait_label((f'Upgrade fixture session check {expected}',), timeout=30)
+
+
 def verify_profile(expected_count):
     assert counter() == expected_count, 'Native regular tab count changed'
     select_tab(0)
+    assert_persistent_session()
     select_tab(1)
+    runtime.wait_label(('Upgrade fixture session active',), timeout=30)
     # The two original tabs must be selectable and the second must already be bookmarked.
     assert_bookmarked_page()
     menu_item('AdBlock SHIVA')
@@ -109,6 +119,8 @@ def seed(state):
     if not runtime.target(runtime.screen(), (PAGES[0][1],)):
         runtime.navigate('/alpha.html')
     runtime.wait_label((PAGES[0][1],), timeout=45)
+    runtime.wait_label(('Establish fixture session',), press=True, timeout=30)
+    runtime.wait_label(('Upgrade fixture session active',), timeout=30)
     initial_count = counter()
     runtime.wait_label(('Open beta in new tab',), press=True, timeout=20)
     # Wait for native tab creation, without assuming foreground vs background.
@@ -130,7 +142,7 @@ def seed(state):
     time.sleep(3)
     runtime.adb('shell', 'am', 'force-stop', runtime.PACKAGE)
     state.write_text(str(expected_count), encoding='ascii')
-    print('PASS: 1077-source native profile seeded and verified, tabs=' + str(expected_count), flush=True)
+    print('PASS: 1078-source native profile seeded and verified, tabs=' + str(expected_count), flush=True)
 
 
 def verify(state):
@@ -143,7 +155,7 @@ def verify(state):
     runtime.adb('shell', 'am', 'force-stop', runtime.PACKAGE)
     launcher()
     verify_profile(expected_count)
-    print('PASS: native tabs, bookmark and disabled AdBlock survived update and process restart', flush=True)
+    print('PASS: native tabs, bookmark, disabled AdBlock and synthetic first-party session survived update and process restart', flush=True)
 
 
 if __name__ == '__main__':

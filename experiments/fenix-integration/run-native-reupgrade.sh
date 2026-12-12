@@ -33,8 +33,8 @@ keytool -genkeypair -alias rehearsal -keystore "$keydir/ephemeral.p12" -storetyp
   -storepass:env SHIVA_REHEARSAL_PASSWORD -keypass:env SHIVA_REHEARSAL_PASSWORD \
   -dname 'CN=SHIVA Disposable Upgrade Rehearsal' -keyalg RSA -keysize 3072 -validity 1 -noprompt
 for role in baseline candidate; do
-  version=1077
-  if [[ "$role" == candidate ]]; then version=1078; fi
+  version=1078
+  if [[ "$role" == candidate ]]; then version=1079; fi
   (cd "$work/$role" && sha256sum --strict -c SHA256SUMS)
   "$tools/apksigner" sign --ks "$keydir/ephemeral.p12" --ks-key-alias rehearsal \
     --ks-pass env:SHIVA_REHEARSAL_PASSWORD --key-pass env:SHIVA_REHEARSAL_PASSWORD \
@@ -62,10 +62,7 @@ while [[ "$(timeout 5s adb shell getprop sys.boot_completed 2>/dev/null | tr -d 
 done
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 adb shell input keyevent 82
-mkdir -p "$work/pages"
-printf '%s\n' '<!doctype html><title>SHIVA Upgrade Alpha</title><h1>Alpha fixture content</h1><a href="/beta.html" target="_blank" rel="noopener">Open beta in new tab</a>' > "$work/pages/alpha.html"
-printf '%s\n' '<!doctype html><title>SHIVA Upgrade Beta</title><h1>Beta fixture content</h1>' > "$work/pages/beta.html"
-python3 -m http.server 18080 --bind 127.0.0.1 --directory "$work/pages" > "$work/http.log" 2>&1 &
+python3 experiments/fenix-integration/native-reupgrade-fixture.py > "$work/http.log" 2>&1 &
 server_pid=$!
 for _ in {1..20}; do
   if curl --fail --silent http://127.0.0.1:18080/alpha.html >/dev/null; then break; fi
@@ -77,12 +74,18 @@ package=org.shiva.video
 install_time() { adb shell dumpsys package "$package" | awk -F= '/firstInstallTime=/ && !seen++ { print $2 }'; }
 version_code() { adb shell dumpsys package "$package" | sed -nE 's/^[[:space:]]*versionCode=([0-9]+).*$/\1/p' | head -1; }
 timeout --kill-after=5s 180s adb install "$keydir/baseline.apk"
-test "$(version_code)" = 1077
+test "$(version_code)" = 1078
 installed="$(install_time)"
 test -n "$installed"
 python3 experiments/fenix-integration/native-reupgrade-ui.py seed "$work/profile-count"
+seed_checks="$(grep -c '^SESSION CHECK PASS ' "$work/http.log" || true)"
+test "$seed_checks" -ge 1
+test "$(grep -c '^SESSION SEEDED$' "$work/http.log" || true)" = 1
 timeout --kill-after=5s 180s adb install -r "$keydir/candidate.apk"
 test "$(install_time)" = "$installed"
-test "$(version_code)" = 1078
+test "$(version_code)" = 1079
 python3 experiments/fenix-integration/native-reupgrade-ui.py verify "$work/profile-count"
-echo 'PASS: same Android installation, 1077-source to 1078 test build; no profile clearing'
+checks="$(grep -c '^SESSION CHECK PASS ' "$work/http.log" || true)"
+test "$checks" -ge "$((seed_checks+2))"
+test "$(grep -c '^SESSION SEEDED$' "$work/http.log" || true)" = 1
+echo 'PASS: same Android installation, 1078-source to 1079 test build; persistent synthetic session; no profile clearing'

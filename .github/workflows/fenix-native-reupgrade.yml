@@ -1,4 +1,4 @@
-name: SHIVA native 1077 in-place upgrade rehearsal
+name: SHIVA native 1078 in-place upgrade rehearsal
 on:
   push:
     branches: [main]
@@ -6,6 +6,7 @@ on:
       - '.github/workflows/fenix-native-reupgrade.yml'
       - 'experiments/fenix-integration/native-reupgrade-ui.py'
       - 'experiments/fenix-integration/run-native-reupgrade.sh'
+      - 'experiments/fenix-integration/native-reupgrade-fixture.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,48 +16,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  select:
+  preflight:
     if: github.repository == 'bogzeanuionutcosmin-ship-it/AndiCarpet-Android' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    outputs:
-      retained: ${{ steps.check.outputs.retained }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Check upgrade harness syntax before selecting builds
+      - name: Validate isolated upgrade harness and synthetic session fixture
         run: |
-          python3 -m py_compile experiments/fenix-integration/native-reupgrade-ui.py experiments/fenix-runtime/android-test.py
+          python3 -m py_compile experiments/fenix-integration/native-reupgrade-ui.py experiments/fenix-integration/native-reupgrade-fixture.py experiments/fenix-runtime/android-test.py
+          python3 experiments/fenix-integration/native-reupgrade-fixture.py --self-test
           bash -n experiments/fenix-integration/run-native-reupgrade.sh
-      - name: Reuse exact retained 1077 and 1078 rehearsal builds only for harness changes
-        id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          source=683ab2e7968a22c126aa25acb68354cc4fd78b96
-          git merge-base --is-ancestor "$source" "$GITHUB_SHA" || exit 0
-          changed="$(git diff --name-only "$source" "$GITHUB_SHA")"
-          while IFS= read -r path; do
-            case "$path" in
-              ''|SHIVA.md|docs/SHIVA_ANDROID_WINDOWS_CHECKPOINT_2026-12-09.md|.github/workflows/fenix-native-reupgrade.yml|experiments/fenix-integration/native-reupgrade-ui.py|experiments/fenix-integration/run-native-reupgrade.sh) ;;
-              *) exit 0 ;;
-            esac
-          done <<< "$changed"
-          run=48911851773
-          info="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")"
-          jq -e --arg source "$source" --arg repo "$GITHUB_REPOSITORY" '.head_sha == $source and .head_branch == "main" and .head_repository.full_name == $repo and .path == ".github/workflows/fenix-native-reupgrade.yml" and .status == "completed"' <<< "$info" >/dev/null || exit 0
-          jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100")"
-          jq -e '[.jobs[] | select(.name | startswith("assemble ("))] | length == 2 and all(.[]; .conclusion == "success")' <<< "$jobs" >/dev/null || exit 0
-          artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100")"
-          jq -e 'any(.artifacts[]; .id == 16590635375 and .name == "SHIVA-reupgrade-unsigned-baseline" and .expired == false and .digest == "sha256:90dd23c63b76a7e2c7164fa87dbd03b9344b1c93925f52eb341b6ba88cc1305d") and any(.artifacts[]; .id == 16589164122 and .name == "SHIVA-reupgrade-unsigned-candidate" and .expired == false and .digest == "sha256:e582648a96ed6c8ad992334135b3792ebb56ea4ba3ff6240bf5ced34870c12b6")' <<< "$artifacts" >/dev/null || exit 0
-          echo 'retained=true' >> "$GITHUB_OUTPUT"
-          echo "Reusing exact unsigned rehearsal APKs from $run at $source"
 
   assemble:
-    needs: select
-    if: needs.select.outputs.retained != 'true' && github.repository == 'bogzeanuionutcosmin-ship-it/AndiCarpet-Android' && github.ref == 'refs/heads/main'
+    needs: preflight
+    if: github.repository == 'bogzeanuionutcosmin-ship-it/AndiCarpet-Android' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -64,11 +39,11 @@ jobs:
       matrix:
         include:
           - role: baseline
-            source: 59596e77a0170f3b852a2ad1bc1e011b97d611fa
-            version: '1077'
+            source: 303ebddd58ae398a41c18a96bc90436c65e6f31a
+            version: '1078'
           - role: candidate
             source: ${{ github.sha }}
-            version: '1078'
+            version: '1079'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,8 +80,7 @@ jobs:
           compression-level: 0
 
   emulator:
-    needs: [select, assemble]
-    if: always() && needs.select.result == 'success' && (needs.select.outputs.retained == 'true' || needs.assemble.result == 'success')
+    needs: assemble
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -117,14 +91,10 @@ jobs:
         with:
           name: SHIVA-reupgrade-unsigned-baseline
           path: ${{ runner.temp }}/native-reupgrade/baseline
-          run-id: ${{ needs.select.outputs.retained == 'true' && '48911851773' || github.run_id }}
-          github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
           name: SHIVA-reupgrade-unsigned-candidate
           path: ${{ runner.temp }}/native-reupgrade/candidate
-          run-id: ${{ needs.select.outputs.retained == 'true' && '48911851773' || github.run_id }}
-          github-token: ${{ github.token }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -136,5 +106,5 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6
-      - name: Verify native profile persists across an in-place 1077 source upgrade
+      - name: Verify native profile and session persist across an in-place 1078 source upgrade
         run: bash experiments/fenix-integration/run-native-reupgrade.sh
