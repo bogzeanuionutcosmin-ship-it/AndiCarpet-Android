@@ -25,6 +25,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check upgrade harness syntax before selecting builds
+        run: |
+          python3 -m py_compile experiments/fenix-integration/native-reupgrade-ui.py experiments/fenix-runtime/android-test.py
+          bash -n experiments/fenix-integration/run-native-reupgrade.sh
       - name: Reuse exact retained 1077 and 1078 rehearsal builds only for harness changes
         id: check
         env:
