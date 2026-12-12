@@ -38,17 +38,22 @@ jobs:
               jq -e --arg sha "$SHIVA_PHONE_SOURCE" --arg repo "$GITHUB_REPOSITORY" --arg path "$2" \
                 '.head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo and .path == $path and .status == "completed" and .conclusion == "success"' >/dev/null
           }
+          echo 'Checking workflow run 48927713740'
           verify_run 48927713740 .github/workflows/fenix-preview.yml
+          echo 'Checking workflow run 48930294478'
           verify_run 48930294478 .github/workflows/fenix-arm64.yml
+          echo 'Checking workflow run 48927713761'
           verify_run 48927713761 .github/workflows/fenix-native-reupgrade.yml
+          echo 'Checking required jobs in run 48927713740'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/48927713740/jobs?per_page=100" |
             jq -e 'any(.jobs[]; .name == "build-emulator-apk" and .conclusion == "success") and any(.jobs[]; .name == "lint-release" and .conclusion == "success" and any(.steps[]; .name == "Run upstream Fenix release lint" and .conclusion == "success")) and any(.jobs[]; .name == "emulator" and .conclusion == "success" and any(.steps[]; .name == "Verify native and simulated external-provider sign-in on non-debug preview" and .conclusion == "success"))' >/dev/null
+          echo 'Checking required jobs in run 48930294478'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/48930294478/jobs?per_page=100" |
             jq -e 'any(.jobs[]; .name == "verify-arm64" and .conclusion == "success" and any(.steps[]; .name == "Verify native ARM64 ELF headers and retain packaging evidence" and .conclusion == "success"))' >/dev/null
+          echo 'Checking required jobs in run 48927713761'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/48927713761/jobs?per_page=100" |
             jq -e 'any(.jobs[]; .name == "emulator" and .conclusion == "success" and any(.steps[]; .name == "Verify native profile persists across an in-place 1077 source upgrade" and .conclusion == "success"))' >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/releases/478153458" |
-            jq -e '.draft and .prerelease and .tag_name == "shiva-phone-test-1077" and any(.assets[]; .id == 865333141 and .name == "SHIVA-S26-Test-1077.apk" and .digest == "sha256:4bdc6dc7cd44194b261c823e74d05f240de1a7a7509b6fe0f9a1f042b2884b4c")' >/dev/null
+          echo 'PASS: all three exact CI runs and required runtime steps verified'
       - name: Reserve space for the pinned Firefox build
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/lib/android/sdk/ndk
@@ -103,6 +108,14 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'build-tools;35.0.0'
+      - name: Verify previous unpublished 1077 draft with delivery permissions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/478153458" |
+            jq -e '.draft and .prerelease and .tag_name == "shiva-phone-test-1077" and any(.assets[]; .id == 865333141 and .name == "SHIVA-S26-Test-1077.apk" and .digest == "sha256:4bdc6dc7cd44194b261c823e74d05f240de1a7a7509b6fe0f9a1f042b2884b4c")' >/dev/null
+          echo 'PASS: exact previous phone draft metadata verified'
       - name: Verify the unsigned APK from the pinned build
         env:
           EXPECTED_SHA256: ${{ needs.assemble.outputs.unsigned_sha256 }}
