@@ -18,7 +18,7 @@ try:
     mark=len(runtime.events(events))
     runtime.wait_label(('Video detectat · 2160p',), timeout=30)
     assert not any(e['route'].startswith('/media/selector-') for e in runtime.events(events)[mark:]), 'Automatic summary unexpectedly requested media'
-    runtime.wait_label(('Rezoluții video SHIVA',), timeout=30)
+    runtime.wait_label(('Rezoluții video SHIVA', 'Video detectat · 2160p'), timeout=30)
     runtime.wait_label(('Transferuri SHIVA',), timeout=15)
     runtime.wait_label(('Galerie SHIVA',), timeout=15)
     runtime.wait_label(('Caută imagini SHIVA',), timeout=15)

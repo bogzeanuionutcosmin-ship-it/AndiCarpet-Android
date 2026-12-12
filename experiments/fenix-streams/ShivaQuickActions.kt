@@ -6,11 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -20,6 +20,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.res.painterResource
@@ -34,7 +36,9 @@ import mozilla.components.browser.state.store.BrowserStore
 import mozilla.components.lib.state.ext.observeAsComposableState
 import org.mozilla.fenix.R
 
-/** SHIVA commands inside the native scrollable toolbar, not over the page. */
+const val SHIVA_QUICK_BAR_HEIGHT_DP = 48
+
+/** SHIVA commands in the native bottom navigation area, outside page content. */
 @Composable
 fun ShivaQuickActions(activity: AppCompatActivity, store: BrowserStore) {
     val tab = store.observeAsComposableState { it.selectedTab }.value ?: return
@@ -82,23 +86,32 @@ fun ShivaQuickActions(activity: AppCompatActivity, store: BrowserStore) {
         ShivaBrowserFilters.Status.WAITING -> "În așteptarea confirmării"
         ShivaBrowserFilters.Status.UNAVAILABLE -> "Filtru indisponibil pentru această pagină"
     }
+    val darkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val foreground = if (darkSurface) Color(0xFFF2F2F7) else Color(0xFF202124)
+    val success = if (darkSurface) Color(0xFF8DE9B2) else Color(0xFF146C35)
+    val warning = if (darkSurface) Color(0xFFFFD166) else Color(0xFF815200)
     val adTint = when (adStatus) {
-        ShivaBrowserFilters.Status.ACTIVE -> Color(0xFF2E9D62)
-        ShivaBrowserFilters.Status.WAITING, ShivaBrowserFilters.Status.UNAVAILABLE -> Color(0xFFD19A32)
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
+        ShivaBrowserFilters.Status.ACTIVE -> success
+        ShivaBrowserFilters.Status.WAITING, ShivaBrowserFilters.Status.UNAVAILABLE -> warning
+        else -> foreground
     }
+    val detected = summary
+    val videoLabel = if (detected != null && detected.videos > 0) {
+        if (detected.highest > 0) "Video detectat · ${detected.highest}p" else "Video detectat"
+    } else null
+    val streamLabel = detected?.streams?.takeIf { it > 0 }?.let { "Fluxuri · $it" }
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(SHIVA_QUICK_BAR_HEIGHT_DP.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            QuickAction(R.drawable.shiva_quick_preview, "Rezoluții video SHIVA", media) {
+            QuickAction(R.drawable.shiva_quick_preview, "Rezoluții video SHIVA", media, if (videoLabel != null) success else foreground, videoLabel, videoLabel) {
                 if (current()) ShivaMediaBridge.request(activity, page)
             }
-            QuickAction(R.drawable.shiva_quick_stream, "Fluxuri video SHIVA", summaryAllowed) {
+            QuickAction(R.drawable.shiva_quick_stream, "Fluxuri video SHIVA", summaryAllowed, if (streamLabel != null) success else foreground, streamLabel) {
                 if (current()) ShivaStreamTools.open(activity, page, current)
             }
-            QuickAction(R.drawable.shiva_quick_downloads, "Transferuri SHIVA", true) {
+            QuickAction(R.drawable.shiva_quick_downloads, "Transferuri SHIVA", true, foreground) {
                 if (current()) {
                     val host = activity.supportFragmentManager.findFragmentById(R.id.container) as? NavHostFragment
                     val nav = host?.navController
@@ -107,30 +120,14 @@ fun ShivaQuickActions(activity: AppCompatActivity, store: BrowserStore) {
                     }
                 }
             }
-            QuickAction(R.drawable.shiva_quick_image, "Galerie SHIVA", ShivaLocalMediaBridge.eligible(activity)) {
+            QuickAction(R.drawable.shiva_quick_image, "Galerie SHIVA", ShivaLocalMediaBridge.eligible(activity), foreground) {
                 if (current()) ShivaLocalMediaBridge.open(activity)
             }
-            QuickAction(R.drawable.shiva_quick_search, "Caută imagini SHIVA", true) {
+            QuickAction(R.drawable.shiva_quick_search, "Caută imagini SHIVA", true, foreground) {
                 if (current()) ShivaImageSearchActivity.open(activity)
             }
             QuickAction(R.drawable.shiva_quick_shield, "AdBlock SHIVA", true, adTint, adLabel) {
                 if (current()) ShivaBrowserFilters.open(activity, page, store.state.selectedTab?.engineState?.engineSession, current)
-            }
-        }
-        val detected = summary
-        if (detected != null && (detected.videos > 0 || detected.streams > 0)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                if (detected.videos > 0) {
-                    val quality = if (detected.highest > 0) " · ${detected.highest}p" else ""
-                    TextButton(onClick = { if (current()) ShivaMediaBridge.request(activity, page) }) {
-                        Text("Video detectat$quality")
-                    }
-                }
-                if (detected.streams > 0) {
-                    TextButton(onClick = { if (current()) ShivaStreamTools.open(activity, page, current) }) {
-                        Text("Fluxuri · ${detected.streams}")
-                    }
-                }
             }
         }
     }
@@ -141,16 +138,18 @@ private fun QuickAction(
     icon: Int,
     label: String,
     enabled: Boolean,
-    tint: Color? = null,
+    tint: Color,
     status: String? = null,
+    detectedLabel: String? = null,
     action: () -> Unit,
 ) {
     val modifier = if (status == null) Modifier else Modifier.semantics { stateDescription = status }
     IconButton(onClick = action, enabled = enabled, modifier = modifier) {
-        if (tint == null) {
-            Icon(painter = painterResource(icon), contentDescription = label)
-        } else {
-            Icon(painter = painterResource(icon), contentDescription = label, tint = tint)
-        }
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = detectedLabel ?: label,
+            modifier = Modifier.size(24.dp),
+            tint = if (enabled) tint else tint.copy(alpha = 0.45f),
+        )
     }
 }

@@ -246,10 +246,14 @@ def gecko_source(name, source):
     return source
 
 
-QUICK_TOP = "                                            settings.shouldUseMinimalBottomToolbarWhenEnteringText,\n                                    )\n                                    if (customTabSession == null) {"
-QUICK_TOP_NEW = "                                            settings.shouldUseMinimalBottomToolbarWhenEnteringText,\n                                    )\n                                    if (customTabSession == null && !isSearching && !isSearchActive) {\n                                        org.shiva.video.ShivaQuickActions(activity, browserStore)\n                                    }\n                                    if (customTabSession == null) {"
-QUICK_BOTTOM = "                                        navigationBarContent?.invoke()"
-QUICK_BOTTOM_NEW = "                                        if (customTabSession == null && !isSearching && !isSearchActive) {\n                                            org.shiva.video.ShivaQuickActions(activity, browserStore)\n                                        }\n                                        navigationBarContent?.invoke()"
+QUICK_NAV_ARGS = "    private val tabGroupsStripContent: () -> @Composable () -> Unit,\n"
+QUICK_NAV_ARGS_NEW = "    private val tabGroupsStripContent: () -> @Composable () -> Unit,\n    private val shivaActions: (@Composable () -> Unit)? = null,\n"
+QUICK_NAV_CONTENT = "        if (uiState.displayState.navigationActions.isNotEmpty()) {"
+QUICK_NAV_CONTENT_NEW = "        if (shivaActions != null && !isKeyboardVisible && !uiState.isEditMode()) {\n            shivaActions.invoke()\n        }\n\n        if (uiState.displayState.navigationActions.isNotEmpty()) {"
+QUICK_BROWSER_ARGS = "                tabGroupsStripContent = { buildTabGroupsStrip() },\n"
+QUICK_BROWSER_ARGS_NEW = "                tabGroupsStripContent = { buildTabGroupsStrip() },\n                shivaActions = if (customTabSessionId == null) {\n                    { org.shiva.video.ShivaQuickActions(activity, store) }\n                } else null,\n"
+QUICK_HEIGHT = "    return microsurveyHeight + toolbarHeight + navBarHeight + tabstripHeight + tabGroupsStripHeight"
+QUICK_HEIGHT_NEW = "    val shivaHeight =\n        if (includeNavBarIfEnabled) {\n            (org.shiva.video.SHIVA_QUICK_BAR_HEIGHT_DP * requireContext().resources.displayMetrics.density).toInt()\n        } else {\n            0\n        }\n\n    return microsurveyHeight + toolbarHeight + navBarHeight + tabstripHeight + tabGroupsStripHeight + shivaHeight"
 QUICK_ICONS = {'preview': 'preview', 'stream': 'go', 'downloads': 'downloads',
                'image': 'image', 'search': 'image_search', 'shield': 'shield'}
 
@@ -276,7 +280,8 @@ def patch(root, include_engine=True):
     application = upstream / 'FenixApplication.kt'
     browser = upstream / 'browser/BrowserFragment.kt'
     base_browser = upstream / 'browser/BaseBrowserFragment.kt'
-    toolbar = upstream / 'components/toolbar/BrowserToolbarComposable.kt'
+    navigation_bar = upstream / 'components/toolbar/BrowserNavigationBar.kt'
+    toolbar_heights = upstream / 'ext/BaseBrowserFragment.kt'
     home = upstream / 'HomeActivity.kt'
     downloads_fragment = upstream / 'downloads/listscreen/DownloadFragment.kt'
     downloads_screen = upstream / 'downloads/listscreen/DownloadsScreen.kt'
@@ -305,8 +310,9 @@ def patch(root, include_engine=True):
         browser: replace(replace(replace(browser.read_text(), IMAGE_CANDIDATE, IMAGE_CANDIDATE.rstrip() +
                                  ' + createShivaImageDownloadCandidate()\n'), IMAGE_METHOD, IMAGE_METHOD_NEW),
                          THUMBNAIL_FEATURE, THUMBNAIL_FEATURE_NEW),
-        base_browser: replace(base_browser.read_text(), CONTEXT_CALL, CONTEXT_CALL_NEW),
-        toolbar: replace(replace(toolbar.read_text(), QUICK_TOP, QUICK_TOP_NEW), QUICK_BOTTOM, QUICK_BOTTOM_NEW),
+        base_browser: replace(replace(base_browser.read_text(), CONTEXT_CALL, CONTEXT_CALL_NEW), QUICK_BROWSER_ARGS, QUICK_BROWSER_ARGS_NEW),
+        navigation_bar: replace(replace(navigation_bar.read_text(), QUICK_NAV_ARGS, QUICK_NAV_ARGS_NEW), QUICK_NAV_CONTENT, QUICK_NAV_CONTENT_NEW),
+        toolbar_heights: replace(toolbar_heights.read_text(), QUICK_HEIGHT, QUICK_HEIGHT_NEW),
         home: replace(home.read_text(), TOUCH, TOUCH_NEW),
         downloads_fragment: replace(downloads_fragment.read_text(), DOWNLOADS_FRAGMENT, DOWNLOADS_FRAGMENT_NEW),
         downloads_screen: replace(replace(replace(downloads_screen.read_text(), DOWNLOADS_SCREEN, DOWNLOADS_SCREEN_NEW),

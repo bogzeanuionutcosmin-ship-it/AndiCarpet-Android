@@ -28,12 +28,15 @@ class Streams(unittest.TestCase):
             (menu/'compose/MainMenu.kt').write_text(port['MENU_PARAMETER'] + port['MENU_ANCHOR'])
             (fenix/'FenixApplication.kt').write_text(port['PORT_APP'])
             (fenix/'browser').mkdir()
-            toolbar = fenix/'components/toolbar/BrowserToolbarComposable.kt'
-            toolbar.parent.mkdir(parents=True)
-            toolbar.write_text(port['QUICK_TOP']+'\n'+port['QUICK_BOTTOM'])
+            navigation_bar = fenix/'components/toolbar/BrowserNavigationBar.kt'
+            navigation_bar.parent.mkdir(parents=True)
+            navigation_bar.write_text(port['QUICK_NAV_ARGS']+'\n'+port['QUICK_NAV_CONTENT'])
+            toolbar_heights = fenix/'ext/BaseBrowserFragment.kt'
+            toolbar_heights.parent.mkdir()
+            toolbar_heights.write_text(port['QUICK_HEIGHT'])
             (fenix/'browser/BrowserFragment.kt').write_text(
                 port['IMAGE_CANDIDATE']+port['IMAGE_METHOD']+port['THUMBNAIL_FEATURE'])
-            (fenix/'browser/BaseBrowserFragment.kt').write_text(port['CONTEXT_CALL'])
+            (fenix/'browser/BaseBrowserFragment.kt').write_text(port['CONTEXT_CALL']+'\n'+port['QUICK_BROWSER_ARGS'])
             (fenix/'HomeActivity.kt').write_text(port['TOUCH'])
             downloads = fenix/'downloads/listscreen'
             downloads.mkdir(parents=True)
@@ -48,13 +51,20 @@ class Streams(unittest.TestCase):
             mp3_source = port['REPO'] / 'app/src/main/java/org/shiva/video/Mp3Export.java'
             (target/'Mp3Export.java').write_text(mp3_source.read_text().replace('StreamDownloads.Job', 'ShivaExportQueue.Job'))
             port['patch'](root, include_engine=False)
-            self.assertIn(port['QUICK_TOP_NEW'], toolbar.read_text())
-            self.assertIn(port['QUICK_BOTTOM_NEW'], toolbar.read_text())
+            self.assertIn(port['QUICK_NAV_ARGS_NEW'], navigation_bar.read_text())
+            self.assertIn(port['QUICK_NAV_CONTENT_NEW'], navigation_bar.read_text())
+            self.assertIn(port['QUICK_HEIGHT_NEW'], toolbar_heights.read_text())
+            self.assertIn(port['QUICK_BROWSER_ARGS_NEW'], (fenix/'browser/BaseBrowserFragment.kt').read_text())
             self.assertIn(port['DOWNLOADS_FRAGMENT_NEW'], (downloads/'DownloadFragment.kt').read_text())
             self.assertIn(port['DOWNLOADS_ACTION_NEW'], (downloads/'DownloadsScreen.kt').read_text())
             self.assertIn(port['DOWNLOADS_SCREEN_NEW'], (downloads/'DownloadsScreen.kt').read_text())
             quick = (target/'ShivaQuickActions.kt').read_text()
             self.assertIn('selected.id == tab.id', quick)
+            self.assertIn('SHIVA_QUICK_BAR_HEIGHT_DP = 48', quick)
+            self.assertIn('surface.luminance()', quick)
+            self.assertIn('tint = if (enabled) tint', quick)
+            self.assertIn('stateDescription = status', quick)
+            self.assertNotIn('TextButton(', quick)
             self.assertIn('nav.navigate(R.id.action_global_downloadsFragment)', quick)
             self.assertIn('nav?.currentDestination?.id == R.id.browserFragment', quick)
             self.assertIn('selected.content.url == page', quick)
