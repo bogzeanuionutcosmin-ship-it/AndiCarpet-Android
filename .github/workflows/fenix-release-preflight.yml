@@ -1,0 +1,26 @@
+name: SHIVA native stable release gate preflight
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/verify-fenix-universal.py'
+      - 'tools/test-verify-fenix-universal.py'
+      - 'tools/verify-fenix-stable-release.sh'
+      - '.github/workflows/fenix-release-preflight.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gate-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test full native ABI gate and existing metadata verifier
+        run: |
+          python3 tools/test-verify-fenix-universal.py
+          python3 experiments/fenix-preview/test-verify-apk.py
+          bash -n tools/verify-fenix-stable-release.sh
+          bash -n tools/verify-shiva-release.sh
