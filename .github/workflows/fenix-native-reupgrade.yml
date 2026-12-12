@@ -1,0 +1,94 @@
+name: SHIVA native 1077 in-place upgrade rehearsal
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/fenix-native-reupgrade.yml'
+      - 'experiments/fenix-integration/native-reupgrade-ui.py'
+      - 'experiments/fenix-integration/run-native-reupgrade.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: shiva-native-reupgrade-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  assemble:
+    if: github.repository == 'bogzeanuionutcosmin-ship-it/AndiCarpet-Android' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - role: baseline
+            source: 59596e77a0170f3b852a2ad1bc1e011b97d611fa
+            version: '1077'
+          - role: candidate
+            source: ${{ github.sha }}
+            version: '1078'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.source }}
+          persist-credentials: false
+      - name: Reserve space for the pinned Firefox build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/lib/android/sdk/ndk
+          df -h "$RUNNER_TEMP"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/shiva-fenix-preview/.git
+          key: fenix-public-git-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('experiments/fenix-preview/prepare-source.sh') }}
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-cleanup: never
+      - name: Assemble production-identity x86_64 test APK without signing
+        env:
+          SHIVA_FENIX_UPGRADE_VERSION: ${{ matrix.version }}
+          EXPECTED_SOURCE: ${{ matrix.source }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          bash experiments/fenix-preview/build.sh x86_64 apk
+          cd "$RUNNER_TEMP/shiva-fenix-upgrade"
+          sha256sum unsigned-aligned.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SHIVA-reupgrade-unsigned-${{ matrix.role }}
+          path: |
+            ${{ runner.temp }}/shiva-fenix-upgrade/unsigned-aligned.apk
+            ${{ runner.temp }}/shiva-fenix-upgrade/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  emulator:
+    needs: assemble
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: SHIVA-reupgrade-unsigned-baseline
+          path: ${{ runner.temp }}/native-reupgrade/baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: SHIVA-reupgrade-unsigned-candidate
+          path: ${{ runner.temp }}/native-reupgrade/candidate
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 emulator system-images;android-35;google_apis;x86_64'
+      - name: Install Linux emulator runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpulse0 libtcmalloc-minimal4 libgl1 libxcb-cursor0 libnss3 libasound2t64 libxkbcommon-x11-0 libxcomposite1 libxdamage1 libxi6 libxrandr2 libxrender1 libxtst6
+      - name: Verify native profile persists across an in-place 1077 source upgrade
+        run: bash experiments/fenix-integration/run-native-reupgrade.sh
