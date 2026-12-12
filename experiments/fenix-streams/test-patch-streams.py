@@ -70,6 +70,15 @@ class Streams(unittest.TestCase):
             self.assertIn('selected.content.url == page', quick)
             self.assertIn('ShivaAppProtection.authorized(activity)', quick)
             self.assertIn('tab.content.private || tab.content.fullScreen', quick)
+            self.assertIn('media && ShivaStreamTools.isPublicVideoPage(page)', quick)
+            self.assertIn('detected.videos == 0 && detected.streams > 0', quick)
+            self.assertIn('publicVideoPage || observedOnly || streamOnly -> warning', quick)
+            self.assertIn('formate neconfirmate', quick)
+            self.assertIn('if (publicVideoPage || streamOnly) {', quick)
+            self.assertIn('ShivaStreamTools.open(activity, page, current)', quick)
+            self.assertIn('ShivaMediaBridge.request(activity, page)', quick)
+            self.assertIn('fun isPublicVideoPage(page: String): Boolean = YouTubeFormats.videoId(page) != null',
+                          (target/'ShivaStreamTools.kt').read_text())
             for name in port['QUICK_ICONS']:
                 self.assertTrue((main/f'res/drawable/shiva_quick_{name}.xml').exists())
             self.assertIn('content { includeGroup("io.github.junkfood02.youtubedl-android") }', maven.read_text())

@@ -100,3 +100,14 @@ test('typed same-origin extensionless files are supported without allowing blobs
     [[['https://example.test/file/clip',1080]]]);
   assert.deepEqual(collectShivaSummary(d,page),{players:1,videos:1,highest:1080,streams:1});
 });
+
+
+test('summary shares one bounded video snapshot and ignores players beyond the limit', () => {
+  const nodes = Array.from({length: 16}, (_, i) => video([source('/clip-' + i + '.mp4','720')]));
+  nodes.push(video([source('/ignored.mp4','2160')]));
+  const d = doc(nodes);
+  let scans = 0;
+  d.querySelectorAll = selector => { assert.equal(selector, 'video'); scans++; return nodes; };
+  assert.deepEqual(collectShivaSummary(d,page), {players:16,videos:16,highest:720,streams:0});
+  assert.equal(scans, 1);
+});

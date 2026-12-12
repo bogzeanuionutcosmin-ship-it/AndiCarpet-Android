@@ -53,6 +53,8 @@ fun ShivaQuickActions(activity: AppCompatActivity, store: BrowserStore) {
     }
     val media = ShivaMediaBridge.eligible(activity, page)
     val summaryAllowed = ShivaMediaBridge.summaryEligible(activity, page)
+    // Recognize a canonical video page, not a confirmed or downloadable format.
+    val publicVideoPage = media && ShivaStreamTools.isPublicVideoPage(page)
     var summary by remember(tab.id, page, tab.content.loading, summaryAllowed) {
         mutableStateOf<ShivaMediaBridge.MediaSummary?>(null)
     }
@@ -103,14 +105,35 @@ fun ShivaQuickActions(activity: AppCompatActivity, store: BrowserStore) {
     } else null
     val streamLabel = detected?.streams?.takeIf { it > 0 }?.let { "Fluxuri · $it" }
     val observedOnly = detected != null && detected.players > 0 && detected.videos == 0 && detected.streams == 0
-    val videoStatus = videoLabel ?: if (observedOnly) "Player detectat · sursă compatibilă neconfirmată" else null
+    val streamOnly = detected != null && detected.videos == 0 && detected.streams > 0
+    val publicLabel = "YouTube · verifică formatele publice"
+    val videoStatus = when {
+        publicVideoPage -> "Pagină video recunoscută · formate neconfirmate"
+        streamOnly -> "Fluxuri declarate · verifică sursele"
+        observedOnly -> "Player detectat · sursă compatibilă neconfirmată"
+        else -> videoLabel
+    }
+    val videoTint = when {
+        publicVideoPage || observedOnly || streamOnly -> warning
+        videoLabel != null -> success
+        else -> foreground
+    }
     Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
         Row(
             modifier = Modifier.fillMaxWidth().height(SHIVA_QUICK_BAR_HEIGHT_DP.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            QuickAction(R.drawable.shiva_quick_preview, "Rezoluții video SHIVA", media, if (videoLabel != null) success else if (observedOnly) warning else foreground, videoStatus, videoLabel) {
-                if (current()) ShivaMediaBridge.request(activity, page)
+            QuickAction(
+                R.drawable.shiva_quick_preview, "Rezoluții video SHIVA", media || (summaryAllowed && streamOnly),
+                videoTint, videoStatus, if (publicVideoPage) publicLabel else videoLabel,
+            ) {
+                if (current()) {
+                    if (publicVideoPage || streamOnly) {
+                        ShivaStreamTools.open(activity, page, current)
+                    } else {
+                        ShivaMediaBridge.request(activity, page)
+                    }
+                }
             }
             QuickAction(R.drawable.shiva_quick_stream, "Fluxuri video SHIVA", summaryAllowed, if (streamLabel != null) success else foreground, streamLabel) {
                 if (current()) ShivaStreamTools.open(activity, page, current)

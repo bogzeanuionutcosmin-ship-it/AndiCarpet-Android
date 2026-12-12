@@ -223,12 +223,21 @@ CALL_NEW = CALL + '''                                shivaSmartLinkEnabled = org
                                     org.shiva.video.ShivaMediaBridge.eligible(context, selectedTab.content.url)
                                 ) {
                                     {
-                                        val current = browserStore.state.selectedTab
-                                        if (current != null && current.id == selectedTab.id && !current.content.private &&
-                                            current.content.url == selectedTab.content.url) {
-                                            org.shiva.video.ShivaMediaBridge.request(context, current.content.url)
+                                        val activity = requireActivity()
+                                        val page = selectedTab.content.url
+                                        val isCurrent = {
+                                            val current = browserStore.state.selectedTab
+                                            current != null && current.id == selectedTab.id && !current.content.private &&
+                                                !current.content.fullScreen && current.content.url == page &&
+                                                org.shiva.video.ShivaAppProtection.authorized(activity)
                                         }
-                                        this@MenuDialogFragment.dismissAllowingStateLoss()
+                                        if (isCurrent() && org.shiva.video.ShivaStreamTools.isPublicVideoPage(page)) {
+                                            this@MenuDialogFragment.dismissAllowingStateLoss()
+                                            org.shiva.video.ShivaStreamTools.open(activity, page, isCurrent)
+                                        } else {
+                                            if (isCurrent()) org.shiva.video.ShivaMediaBridge.request(activity, page)
+                                            this@MenuDialogFragment.dismissAllowingStateLoss()
+                                        }
                                     }
                                 } else null,
 '''

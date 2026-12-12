@@ -13,8 +13,13 @@ function shivaAdMarked(element) {
   return false;
 }
 
+// Copy only the bounded prefix of the static NodeList, not the whole page's list.
+function shivaVideoElements(doc) {
+  return Array.prototype.slice.call(doc.querySelectorAll('video'), 0, 16);
+}
+
 // Only normal, explicitly declared, same-origin direct file sources. Never fetch to guess a quality.
-function collectShivaSources(doc, page) {
+function collectShivaSources(doc, page, videoNodes = null) {
   let origin;
   try {
     const parsed = new URL(page);
@@ -26,7 +31,7 @@ function collectShivaSources(doc, page) {
     origin = parsed.origin;
   } catch { return []; }
   const groups = [];
-  for (const video of Array.from(doc.querySelectorAll('video')).slice(0, 16)) {
+  for (const video of videoNodes || shivaVideoElements(doc)) {
     if (video.mediaKeys || video.hasAttribute('data-drm') || shivaAdMarked(video)) continue;
     const items = new Map();
     const add = (node, raw) => {
@@ -51,7 +56,7 @@ function collectShivaSources(doc, page) {
       } catch { /* Ignore malformed sources. */ }
     };
     add(video, video.currentSrc);
-    for (const node of [video, ...Array.from(video.querySelectorAll('source')).slice(0, 16)]) {
+    for (const node of [video, ...Array.prototype.slice.call(video.querySelectorAll('source'), 0, 16)]) {
       for (const attribute of ['src', 'data-src', 'data-lazy-src']) add(node, node.getAttribute(attribute));
     }
     if (items.size) groups.push([...items.values()].sort((a,b) => b.height - a.height));
@@ -59,16 +64,16 @@ function collectShivaSources(doc, page) {
   return groups;
 }
 
-function collectShivaManifests(doc, page) {
+function collectShivaManifests(doc, page, videoNodes = null) {
   let base;
   try { base = new URL(page); } catch { return []; }
   const fixture = base.href === 'http://127.0.0.1:18080/streams-hls';
   if ((!fixture && base.protocol !== 'https:') || base.username || base.password ||
       doc.querySelector('input[type="password"],input[autocomplete="one-time-code"]')) return [];
   const found = new Map();
-  for (const [index, video] of Array.from(doc.querySelectorAll('video')).slice(0, 16).entries()) {
+  for (const [index, video] of (videoNodes || shivaVideoElements(doc)).entries()) {
     if (video.mediaKeys || video.hasAttribute('data-drm') || shivaAdMarked(video)) continue;
-    for (const node of [video, ...Array.from(video.querySelectorAll('source')).slice(0, 16)]) {
+    for (const node of [video, ...Array.prototype.slice.call(video.querySelectorAll('source'), 0, 16)]) {
       if (shivaAdMarked(node)) continue;
       const mime = (node.getAttribute('type') || '').toLowerCase();
       const values = ['src','data-src','data-lazy-src'].map(name => node.getAttribute(name));
@@ -102,9 +107,11 @@ function collectShivaSummary(doc, page) {
       /(?:^|\.)(?:accounts\.google\.com|login\.microsoftonline\.com|login\.live\.com|appleid\.apple\.com)$/i.test(base.hostname) ||
       /(?:^|\/)(?:login|log-in|signin|sign-in|oauth2?|authorize|sso|authentication|password|verify|captcha|challenge)(?:[./]|$)/i.test(base.pathname) ||
       doc.querySelector('input[type="password"],input[autocomplete="one-time-code"],input[autocomplete="current-password"],input[autocomplete="new-password"]')) return null;
-  const direct = collectShivaSources(doc, page);
-  const manifests = collectShivaManifests(doc, page);
-  const players = Array.from(doc.querySelectorAll('video')).slice(0, 16)
+  // Share the same bounded player snapshot for the three read-only results.
+  const videoNodes = shivaVideoElements(doc);
+  const direct = collectShivaSources(doc, page, videoNodes);
+  const manifests = collectShivaManifests(doc, page, videoNodes);
+  const players = videoNodes
     .filter(video => !video.mediaKeys && !video.hasAttribute('data-drm') && !shivaAdMarked(video)).length;
   return {
     players,

@@ -65,6 +65,10 @@ class PatchTest(unittest.TestCase):
             self.assertIn('destination in allowed || source in allowed', filters)
             self.assertIn('if (direct || subframe || !enabled(context)', filters)
             self.assertIn('lastUri, isDirectNavigation, isSubframeRequest, isPrivateForSession(engineSession)', interceptor)
+            dialog = (fenix/'components/menu/MenuDialogFragment.kt').read_text()
+            self.assertIn('ShivaStreamTools.isPublicVideoPage(page)', dialog)
+            self.assertIn('ShivaStreamTools.open(activity, page, isCurrent)', dialog)
+            self.assertIn('ShivaMediaBridge.request(activity, page)', dialog)
             bridge = (main/'java/org/shiva/video/ShivaMediaBridge.kt').read_text()
             # GeckoPort wrappers are recreated for every callback; never compare them directly.
             self.assertIn('extension.getConnectedPort(CHANNEL) !== request.connection', bridge)

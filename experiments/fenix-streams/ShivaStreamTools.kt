@@ -53,6 +53,9 @@ object ShivaStreamTools {
         url.length <= 16_384 &&
         !BrowserAuthentication.sensitive(url) && !MediaSelection.advertising(url)
 
+    /** A canonical page is only a hint; the explicit format check may still return no sources. */
+    fun isPublicVideoPage(page: String): Boolean = YouTubeFormats.videoId(page) != null
+
     fun open(activity: Activity, page: String, isCurrent: () -> Boolean) {
         val owner = activity as? LifecycleOwner ?: return
         val origin = ShivaGeckoConnection.origin(page) ?: return
