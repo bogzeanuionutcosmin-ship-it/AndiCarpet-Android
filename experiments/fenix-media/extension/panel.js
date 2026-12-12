@@ -5,7 +5,8 @@ function shivaAdMarked(element) {
   for (let depth = 0; element && depth < 12; depth++, element = element.parentElement) {
     const text = [element.id, element.getAttribute('class'), element.getAttribute('aria-label')].join(' ');
     const runningAd = element.getAttribute('data-ad-playing');
-    if (marker.test(text) || element.getAttribute('data-ad-slot') !== null ||
+    if (marker.test(text) || element.getAttribute('data-shiva-owned') === 'true' ||
+        element.getAttribute('data-ad-slot') !== null ||
         element.getAttribute('data-ad-client') !== null ||
         (runningAd !== null && runningAd !== 'false' && runningAd !== '0')) return true;
   }
@@ -17,7 +18,7 @@ function collectShivaSources(doc, page) {
   let origin;
   try {
     const parsed = new URL(page);
-    if (parsed.protocol !== 'https:' && !(parsed.origin === 'http://127.0.0.1:18080' && ['/watch','/second','/selector'].includes(parsed.pathname))) return [];
+    if (parsed.protocol !== 'https:' && !(parsed.origin === 'http://127.0.0.1:18080' && ['/watch','/second','/selector','/selector-late'].includes(parsed.pathname))) return [];
     if (parsed.username || parsed.password || /^accounts\.google\.com$/i.test(parsed.hostname) ||
         /(?:^|\/)(?:login|log-in|signin|sign-in|oauth2?|authorize|sso|authentication|password|verify|captcha|challenge)(?:[./]|$)/i.test(parsed.pathname) ||
         doc.querySelector('input[type="password"],input[autocomplete="one-time-code"],input[autocomplete="current-password"],input[autocomplete="new-password"]')) return [];
@@ -32,7 +33,13 @@ function collectShivaSources(doc, page) {
       if (!raw || raw.length > 16384 || shivaAdMarked(node)) return;
       try {
         const u = new URL(raw, doc.baseURI || page);
-        if (u.origin !== origin || u.username || u.password || u.hash || !/\.(?:mp4|webm|m4v|ogv)$/i.test(u.pathname)) return;
+        // Accept an explicit supported direct-video MIME even when the path has
+        // no file extension. This never grants access to blob/MSE or another origin.
+        const mime = (node.getAttribute('type') || '').split(';', 1)[0].trim().toLowerCase();
+        const declaredFile = ['video/mp4', 'video/webm', 'video/ogg', 'video/x-m4v'].includes(mime);
+        if (u.origin !== origin || !['https:','http:'].includes(u.protocol) ||
+            u.username || u.password || u.hash || /\.(?:m3u8|mpd)$/i.test(u.pathname) ||
+            (!declaredFile && !/\.(?:mp4|webm|m4v|ogv)$/i.test(u.pathname))) return;
         const explicit = node.dataset?.height || node.dataset?.resolution ||
            node.dataset?.res || node.getAttribute('label') || node.getAttribute('size') || '';
         const number = /^(\d{3,4})p?$/i.exec(String(explicit).trim());
@@ -90,7 +97,7 @@ function collectShivaSummary(doc, page) {
   let base;
   try { base = new URL(page); } catch { return null; }
   const fixture = base.origin === 'http://127.0.0.1:18080' &&
-    ['/watch','/second','/selector','/streams-hls'].includes(base.pathname);
+    ['/watch','/second','/selector','/selector-late','/streams-hls'].includes(base.pathname);
   if ((!fixture && base.protocol !== 'https:') || base.username || base.password ||
       /(?:^|\.)(?:accounts\.google\.com|login\.microsoftonline\.com|login\.live\.com|appleid\.apple\.com)$/i.test(base.hostname) ||
       /(?:^|\/)(?:login|log-in|signin|sign-in|oauth2?|authorize|sso|authentication|password|verify|captcha|challenge)(?:[./]|$)/i.test(base.pathname) ||
@@ -176,6 +183,7 @@ function shivaMediaPanel(expectedPage) {
   if (!groups.length) return 0;
   const panel = document.createElement('section');
   panel.setAttribute('aria-label','SHIVA Media — rezoluții declarate');
+  panel.setAttribute('data-shiva-owned','true');
   panel.style.cssText = 'box-sizing:border-box;position:relative;background:#101b2c;color:#fff;padding:16px;margin:12px;border:2px solid #377ef5;border-radius:12px;font:16px system-ui,sans-serif;';
   function text(tag, value) { const el = document.createElement(tag); el.textContent = value; return el; }
   panel.append(text('h2','SHIVA Media: rezoluții declarate'));
@@ -234,7 +242,7 @@ function shivaMediaPanel(expectedPage) {
     }
     release = dispose;
     player.addEventListener('loadeddata', event => {
-      if (!active || !event.isTrusted || player.readyState < 2 || !player.videoWidth ||
+      if (!active || !event.isTrusted || player.mediaKeys || player.readyState < 2 || !player.videoWidth ||
           player.currentSrc !== item.url || location.href !== expectedPage ||
           document.hidden || !player.isConnected) return;
       clearTimeout(timer);
@@ -242,6 +250,7 @@ function shivaMediaPanel(expectedPage) {
       status.textContent = 'Previzualizare disponibilă · ' + player.videoHeight + 'p';
       save.hidden = false;
     });
+    player.addEventListener('encrypted', () => unavailable('Sursa este protejată. Descărcarea nu este disponibilă.'));
     player.addEventListener('error', () => unavailable('Sursa nu poate fi previzualizată. Verifică dacă pagina mai oferă fișierul.'));
     save.addEventListener('click', event => {
       if (!event.isTrusted || !confirmed || location.href !== expectedPage || document.hidden) {

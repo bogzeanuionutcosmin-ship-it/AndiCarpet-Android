@@ -13,6 +13,13 @@ assert os.environ.get('ANDROID_SERIAL')=='emulator-5554'
 work=Path(os.environ['RUNNER_TEMP'])/'fenix-runtime'
 events=work/'events.jsonl'
 try:
+    # The player is attached after six seconds and its declared file has no extension.
+    delayed_mark = len(runtime.events(events))
+    runtime.navigate('/selector-late')
+    runtime.wait_label(('Delayed selector fixture',), timeout=70)
+    runtime.wait_label(('Video detectat · 2160p',), timeout=45)
+    assert not any(e['route'] == '/media/selector-late' for e in runtime.events(events)[delayed_mark:]), 'Delayed metadata scan fetched media'
+    print('PASS: delayed typed direct source detected without playback or transfer', flush=True)
     runtime.navigate('/selector')
     runtime.wait_label(('Selector fixture active',), timeout=70)
     mark=len(runtime.events(events))

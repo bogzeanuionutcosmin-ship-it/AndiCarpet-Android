@@ -78,7 +78,8 @@ object ShivaMediaBridge {
 
     fun eligible(context: Context, url: String?): Boolean {
         if (url == null || ShivaAppProtection.enabled(context)) return false
-        if (url == "http://127.0.0.1:18080/watch" || url == "http://127.0.0.1:18080/second" || url == "http://127.0.0.1:18080/selector") return true
+        if (url == "http://127.0.0.1:18080/watch" || url == "http://127.0.0.1:18080/second" || url == "http://127.0.0.1:18080/selector" ||
+            url == "http://127.0.0.1:18080/selector-late") return true
         return BrowserSession.safeUrl(url) && !BrowserAuthentication.sensitive(url)
     }
 

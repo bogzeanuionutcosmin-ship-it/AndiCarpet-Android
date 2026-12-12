@@ -27,6 +27,8 @@ test('standalone browser fixture requires persistent first-party session, serves
     assert.match(await (await fetch(base + '/second', {headers})).text(), /Fixture session active/);
     const selector = await (await fetch(base + '/selector', {headers})).text();
     assert.match(selector, /data-height="480"[\s\S]*data-height="2160"/);
+    const delayed = await (await fetch(base + '/selector-late', {headers})).text();
+    assert.match(delayed, /setTimeout[\s\S]*video\/mp4[\s\S]*\/media\/selector-late/);
     const selected = await fetch(base + '/media/selector-2160.mp4', {headers});
     assert.equal(selected.status, 200);
     assert.match(selected.headers.get('content-disposition'), /shiva-selector-2160.mp4/);

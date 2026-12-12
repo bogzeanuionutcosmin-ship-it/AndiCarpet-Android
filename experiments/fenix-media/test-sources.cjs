@@ -85,3 +85,18 @@ test('player presence is not a claim that media is downloadable', () => {
   assert.deepEqual(collectShivaSummary(d,page), {players:2,videos:0,highest:0,streams:0});
   assert.equal(collectShivaSummary(d,'https://accounts.google.com/'),null);
 });
+
+test('typed same-origin extensionless files are supported without allowing blobs, streams or another origin', () => {
+  const typed = (url, type, height) => ({dataset:{height}, getAttribute:k=>({src:url,type})[k]??null});
+  const d = doc([
+    video([typed('/file/clip','video/mp4; codecs="avc1"', '1080'),
+      typed('blob:https://example.test/clip','video/mp4','2160'),
+      typed('https://cdn.example.test/file','video/mp4','2160'),
+      typed('/playlist.m3u8','video/mp4','2160'), typed('/unknown','application/octet-stream','720')]),
+    video([typed('/protected','video/mp4','2160')], {mediaKeys:{}}),
+    video([typed('/shiva-own','video/mp4','2160')], {parentElement:{getAttribute:k=>k==='data-shiva-owned'?'true':null}})
+  ]);
+  assert.deepEqual(collectShivaSources(d,page).map(items=>items.map(v=>[v.url,v.height])),
+    [[['https://example.test/file/clip',1080]]]);
+  assert.deepEqual(collectShivaSummary(d,page),{players:1,videos:1,highest:1080,streams:1});
+});

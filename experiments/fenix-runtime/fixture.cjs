@@ -4,10 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createDemoSso } = require('./demo-sso.cjs');
 
-const pages = new Set(['/watch', '/second', '/selector', '/retry-page', '/export-page', '/short-link-demo', '/image-search', '/streams-hls']);
+const pages = new Set(['/watch', '/second', '/selector', '/selector-late', '/retry-page', '/export-page', '/short-link-demo', '/image-search', '/streams-hls']);
 const searchPng = 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGNQSbxCU8QwasGoBaMWjFowasGoBaMWjFowNCwAABDHCz2GcSWlAAAAAElFTkSuQmCC';
 const media = '/media/video-2160.mp4';
-const selectorMedia = new Map([['/media/selector-2160.mp4', 'video-2160.mp4'], ['/media/selector-480.mp4', 'video-480.mp4']]);
+const selectorMedia = new Map([['/media/selector-2160.mp4', 'video-2160.mp4'], ['/media/selector-480.mp4', 'video-480.mp4'], ['/media/selector-late', 'video-2160.mp4']]);
 const session = 'shiva_fenix_fixture=demo';
 const retryMedia = '/media/retry-2160.mp4';
 const exportMedia = '/media/export-source.mp4';
@@ -100,6 +100,10 @@ function createFixture(mediaDir, record = () => {}, ssoConfig = null) {
       }
       if (req.url === '/short-link-demo') {
         return res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><h1>Smart Link fixture active</h1><p class="g-recaptcha">Local test verification widget</p>');
+      }
+      if (req.url === '/selector-late') {
+        return res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><h1>Delayed selector fixture</h1>' +
+          (authorized ? '<div id="player"></div><script>setTimeout(()=>{const video=document.createElement("video");video.preload="none";video.controls=true;const source=document.createElement("source");source.type="video/mp4";source.dataset.height="2160";source.src="/media/selector-late";video.append(source);document.getElementById("player").append(video);},6000);</script>' : '<p>Fixture signed out</p>'));
       }
       if (req.url === '/selector') {
         return res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:16px sans-serif}video{width:100%;max-height:160px}</style>' +
